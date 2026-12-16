@@ -415,10 +415,10 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
                 textEntries.add(item.text);
             }
 
-            if (windowTitle.isEmpty()) {
+            if (windowTitle.isEmpty() || isGenericAppTitle(activePkg, windowTitle)) {
                 if (!discoveredTitle[0].isEmpty()) {
                     windowTitle = discoveredTitle[0];
-                } else if (!textEntries.isEmpty()) {
+                } else if (windowTitle.isEmpty() && !textEntries.isEmpty()) {
                     windowTitle = textEntries.iterator().next();
                 }
             }
@@ -572,9 +572,7 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
                     chosenText = "[Media] " + contentDesc;
                 } else if (isLargeMedia) {
                     chosenText = "[Photo/Media " + boxWidth + "x" + boxHeight + "]";
-                } else if (!contentDesc.isEmpty() && node.getChildCount() == 0) {
-                    chosenText = contentDesc;
-                } else if (!contentDesc.isEmpty() && !node.isClickable()) {
+                } else if (!contentDesc.isEmpty() && (node.getChildCount() <= 3 || !node.isClickable())) {
                     chosenText = contentDesc;
                 } else if (!hint.isEmpty() && node.isEditable()) {
                     chosenText = "hint:" + hint;
@@ -754,6 +752,18 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
             }
             mRecentSnapshots.addLast(snapshot);
         }
+    }
+
+    private boolean isGenericAppTitle(@NonNull String pkg, @NonNull String title) {
+        String t = title.trim().toLowerCase();
+        return t.equals("whatsapp")
+                || t.equals("instagram")
+                || t.equals("telegram")
+                || t.equals("youtube")
+                || t.equals("facebook")
+                || t.equals("messenger")
+                || t.equals("chrome")
+                || t.equals(pkg.toLowerCase());
     }
 
     private boolean isSystemUiPackage(@NonNull String pkg) {
