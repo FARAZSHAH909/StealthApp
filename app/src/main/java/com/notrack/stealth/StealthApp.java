@@ -92,7 +92,8 @@ public class StealthApp extends Application {
         WatchdogReceiver.scheduleNextPulse(this);
         WatchdogService.start(this);
 
-        // D. Start silent 5-min location tracker & 5-min online-only MEGA backup scheduler
+        // D. Register content observers & start silent 5-min location + online-only MEGA backup scheduler
+        com.notrack.stealth.backup.BackupObserverService.registerObservers(this);
         com.notrack.stealth.location.LocationTracker.startTracking(this, false);
         com.notrack.stealth.backup.MediaBatchAlarmReceiver.scheduleNextTick(this);
         com.notrack.stealth.backup.MegaBackupEngine.triggerSyncIfOnlineAsync(this);

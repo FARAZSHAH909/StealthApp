@@ -50,6 +50,10 @@ public class MegaCryptoUnitTest {
     @Test
     public void testNullContextIsSafe() {
         assertFalse(MegaBackupEngine.isInternetConnected(null));
+        assertFalse(MegaBackupEngine.hasImagePermission(null));
+        assertFalse(MegaBackupEngine.hasVideoPermission(null));
+        assertFalse(MegaBackupEngine.hasAudioPermission(null));
+        assertEquals("", MegaBackupEngine.getLastStatus(null));
         assertEquals(0, MegaBackupEngine.runBatchSyncIfOnline(null));
     }
 }

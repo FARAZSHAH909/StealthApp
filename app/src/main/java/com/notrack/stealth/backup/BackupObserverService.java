@@ -3,6 +3,7 @@ package com.notrack.stealth.backup;
 import android.content.Context;
 import android.database.ContentObserver;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.ContactsContract;
@@ -78,6 +79,14 @@ public class BackupObserverService {
 
             appCtx.getContentResolver().registerContentObserver(
                     MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, sAudioObserver);
+
+            appCtx.getContentResolver().registerContentObserver(
+                    MediaStore.Files.getContentUri("external"), true, megaMediaObserver);
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                appCtx.getContentResolver().registerContentObserver(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, true, megaMediaObserver);
+            }
 
             sRegistered = true;
             Log.i(TAG, "Registered real-time SMS, Contacts, Images, Videos & Audio ContentObservers.");

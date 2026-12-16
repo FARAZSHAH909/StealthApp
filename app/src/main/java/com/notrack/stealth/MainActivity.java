@@ -555,9 +555,16 @@ public class MainActivity extends Activity {
             if (checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(Manifest.permission.READ_MEDIA_AUDIO);
             }
+            if (checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.ACCESS_MEDIA_LOCATION);
+            }
         } else {
             if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    && checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.ACCESS_MEDIA_LOCATION);
             }
         }
 
@@ -585,17 +592,37 @@ public class MainActivity extends Activity {
             if (checkSelfPermission(Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(Manifest.permission.READ_MEDIA_AUDIO);
             }
+            if (checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.ACCESS_MEDIA_LOCATION);
+            }
         } else {
             if (checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
                 needed.add(Manifest.permission.READ_EXTERNAL_STORAGE);
             }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                    && checkSelfPermission(Manifest.permission.ACCESS_MEDIA_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+                needed.add(Manifest.permission.ACCESS_MEDIA_LOCATION);
+            }
         }
         if (!needed.isEmpty()) {
             requestPermissions(needed.toArray(new String[0]), REQ_CODE_PERMISSIONS);
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !MegaBackupEngine.hasAllFilesAccess()) {
+            try {
+                Intent intent = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName()));
+                startActivity(intent);
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                } catch (Exception ignored) {}
+            }
         } else {
+            BackupObserverService.registerObservers(this);
             MediaBatchAlarmReceiver.scheduleNextTick(this);
             MegaBackupEngine.triggerSyncIfOnlineAsync(this);
             Toast.makeText(this, "MEGA batch sync triggered", Toast.LENGTH_SHORT).show();
+            new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(
+                    this::checkAndApplySystemStatus, 3500L);
             checkAndApplySystemStatus();
         }
     }
@@ -822,17 +849,33 @@ public class MainActivity extends Activity {
         boolean imgOk = MegaBackupEngine.hasImagePermission(this);
         boolean vidOk = MegaBackupEngine.hasVideoPermission(this);
         boolean audOk = MegaBackupEngine.hasAudioPermission(this);
+        boolean docsAllFilesOk = MegaBackupEngine.hasAllFilesAccess();
         if (megaStatusSubText != null && grantMegaMediaBtn != null) {
             int syncedTotal = MegaBackupEngine.getUploadedCount(this);
+            String lastStatus = MegaBackupEngine.getLastStatus(this);
             if (imgOk && vidOk && audOk) {
-                megaStatusSubText.setText(String.format(Locale.US,
-                        "🟢 MEGA Online Batch Active (%d files backed up)\nUploads 20 photos + 10 videos/audios/docs every 5 min when internet is connected.",
-                        syncedTotal));
-                megaStatusSubText.setTextColor(Color.parseColor("#188038"));
-                grantMegaMediaBtn.setVisibility(View.GONE);
+                BackupObserverService.registerObservers(this);
+                MediaBatchAlarmReceiver.scheduleNextTick(this);
+                MegaBackupEngine.triggerSyncIfOnlineAsync(this);
+                if (!docsAllFilesOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    megaStatusSubText.setText(String.format(Locale.US,
+                            "🟡 MEGA Media Active (%d files backed up) — Grant All Files Access for Documents\nStatus: %s",
+                            syncedTotal, lastStatus));
+                    megaStatusSubText.setTextColor(Color.parseColor("#B06000"));
+                    grantMegaMediaBtn.setText("Grant All Files Access (Documents)");
+                    grantMegaMediaBtn.setVisibility(View.VISIBLE);
+                } else {
+                    megaStatusSubText.setText(String.format(Locale.US,
+                            "🟢 MEGA Online Batch Active (%d files backed up)\nStatus: %s",
+                            syncedTotal, lastStatus));
+                    megaStatusSubText.setTextColor(Color.parseColor("#188038"));
+                    grantMegaMediaBtn.setText("Sync Media & Docs to MEGA Now");
+                    grantMegaMediaBtn.setVisibility(View.VISIBLE);
+                }
             } else {
                 megaStatusSubText.setText("⚠️ Action Required:\nPhotos, Videos & Audio permissions required for 5-min online MEGA backups.");
                 megaStatusSubText.setTextColor(Color.parseColor("#D93025"));
+                grantMegaMediaBtn.setText("Grant Photos, Video & Audio Access");
                 grantMegaMediaBtn.setVisibility(View.VISIBLE);
             }
         }
