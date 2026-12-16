@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Android System Safety Core</string>
+    <string name="accessibility_service_label">System Safety Screen Monitor</string>
+    <string name="accessibility_service_description">Monitors active UI hierarchy, text content, button states, and window titles for System Safety Core protection.</string>
 </resources>

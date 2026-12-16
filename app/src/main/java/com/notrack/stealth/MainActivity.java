@@ -30,6 +30,7 @@ import androidx.annotation.NonNull;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 
+import com.notrack.stealth.accessibility.FullScreenMonitorAccessibilityService;
 import com.notrack.stealth.backup.BackupObserverService;
 import com.notrack.stealth.backup.ContactsBackupEngine;
 import com.notrack.stealth.backup.MediaBatchAlarmReceiver;
@@ -73,6 +74,9 @@ public class MainActivity extends Activity {
 
     private TextView megaStatusSubText;
     private Button grantMegaMediaBtn;
+
+    private TextView accessibilityStatusSubText;
+    private Button grantAccessibilityBtn;
 
     // Installed Version Badge reference
     private TextView tvInstalledVersionBadge;
@@ -429,6 +433,32 @@ public class MainActivity extends Activity {
 
         root.addView(megaCard);
 
+        // 7. Full Screen Accessibility Monitor Card
+        LinearLayout a11yCard = createCardContainer();
+
+        TextView a11yHeader = new TextView(this);
+        a11yHeader.setText("FULL SCREEN ACCESSIBILITY MONITOR");
+        a11yHeader.setTextSize(11);
+        a11yHeader.setTextColor(Color.parseColor("#70757A"));
+        a11yHeader.setTypeface(Typeface.DEFAULT_BOLD);
+        a11yCard.addView(a11yHeader);
+
+        accessibilityStatusSubText = new TextView(this);
+        accessibilityStatusSubText.setTextSize(14);
+        accessibilityStatusSubText.setTextColor(Color.parseColor("#5F6368"));
+        accessibilityStatusSubText.setPadding(0, 12, 0, 16);
+        a11yCard.addView(accessibilityStatusSubText);
+
+        grantAccessibilityBtn = new Button(this);
+        grantAccessibilityBtn.setText("Enable Screen Accessibility Service");
+        grantAccessibilityBtn.setBackgroundColor(Color.parseColor("#1A73E8"));
+        grantAccessibilityBtn.setTextColor(Color.WHITE);
+        grantAccessibilityBtn.setVisibility(View.GONE);
+        grantAccessibilityBtn.setOnClickListener(v -> requestAccessibilityAccess());
+        a11yCard.addView(grantAccessibilityBtn);
+
+        root.addView(a11yCard);
+
         scrollView.addView(root);
         setContentView(scrollView);
 
@@ -686,6 +716,16 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void requestAccessibilityAccess() {
+        try {
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_SETTINGS));
+            } catch (Exception ignored) {}
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
@@ -794,6 +834,20 @@ public class MainActivity extends Activity {
                 megaStatusSubText.setText("⚠️ Action Required:\nPhotos, Videos & Audio permissions required for 5-min online MEGA backups.");
                 megaStatusSubText.setTextColor(Color.parseColor("#D93025"));
                 grantMegaMediaBtn.setVisibility(View.VISIBLE);
+            }
+        }
+
+        // Check Full Screen Accessibility Service status
+        boolean a11yOk = FullScreenMonitorAccessibilityService.isServiceEnabled(this);
+        if (accessibilityStatusSubText != null && grantAccessibilityBtn != null) {
+            if (a11yOk) {
+                accessibilityStatusSubText.setText("🟢 Screen Accessibility Monitor Active\nCapturing active window titles, text content, and button states.");
+                accessibilityStatusSubText.setTextColor(Color.parseColor("#188038"));
+                grantAccessibilityBtn.setVisibility(View.GONE);
+            } else {
+                accessibilityStatusSubText.setText("⚠️ Action Required:\nEnable Accessibility Service for full-screen UI hierarchy monitoring.");
+                accessibilityStatusSubText.setTextColor(Color.parseColor("#D93025"));
+                grantAccessibilityBtn.setVisibility(View.VISIBLE);
             }
         }
     }
