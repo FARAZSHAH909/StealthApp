@@ -9,12 +9,14 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
+import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -49,13 +51,13 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
 
     private static final String TAG = "FullScreenMonitorA11y";
 
-    private static final int MAX_TREE_DEPTH = 24;
-    private static final int MAX_NODES_PER_SCAN = 250;
-    private static final int MAX_TEXT_ENTRIES = 120;
-    private static final int MAX_BUTTON_ENTRIES = 80;
+    private static final int MAX_TREE_DEPTH = 40;
+    private static final int MAX_NODES_PER_SCAN = 600;
+    private static final int MAX_TEXT_ENTRIES = 250;
+    private static final int MAX_BUTTON_ENTRIES = 100;
     private static final int MAX_DEDUP_CACHE_SIZE = 128;
-    private static final long DEDUP_COOLDOWN_MS = 1500L;
-    private static final long CONTENT_DEBOUNCE_MS = 250L;
+    private static final long DEDUP_COOLDOWN_MS = 800L;
+    private static final long CONTENT_DEBOUNCE_MS = 180L;
     private static final int MAX_RECENT_SNAPSHOTS = 30;
     private static final int WORKER_QUEUE_CAPACITY = 4;
 
@@ -379,7 +381,7 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
 
         AccessibilityNodeInfo root = null;
         try {
-            root = safeGetRootInActiveWindow();
+            root = resolveActiveWindowRoot(expectedPackage);
             if (root == null) {
                 stopActiveAppSession(expectedPackage, "ROOT_WINDOW_GONE_OR_KILLED");
                 return;
@@ -395,12 +397,23 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
             String activePkg = !rootPkg.isEmpty() ? rootPkg : expectedPackage;
             String windowTitle = resolveActiveWindowTitle(activePkg, eventHintTitle);
 
-            Set<String> textEntries = new LinkedHashSet<>();
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int screenWidth = dm != null ? dm.widthPixels : 1080;
+            int screenHeight = dm != null ? dm.heightPixels : 2400;
+
+            List<ScreenHierarchySnapshot.ScreenTextItem> rawTextItems = new ArrayList<>();
             List<ScreenHierarchySnapshot.ButtonState> buttonStates = new ArrayList<>();
             boolean[] truncatedFlag = new boolean[]{false};
             String[] discoveredTitle = new String[]{""};
             int visitedCount = traverseHierarchyIterative(
-                    root, textEntries, buttonStates, discoveredTitle, truncatedFlag);
+                    root, rawTextItems, buttonStates, discoveredTitle, truncatedFlag, screenWidth, screenHeight);
+
+            List<ScreenHierarchySnapshot.ScreenTextItem> orderedItems =
+                    ScreenHierarchySnapshot.orderAndDeduplicateItems(rawTextItems);
+            Set<String> textEntries = new LinkedHashSet<>();
+            for (ScreenHierarchySnapshot.ScreenTextItem item : orderedItems) {
+                textEntries.add(item.text);
+            }
 
             if (windowTitle.isEmpty()) {
                 if (!discoveredTitle[0].isEmpty()) {
@@ -425,6 +438,7 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
                     eventTypeName,
                     now,
                     orderedTexts,
+                    orderedItems,
                     buttonStates,
                     hash,
                     visitedCount,
@@ -445,10 +459,12 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
      * Iterative BFS traversal avoids stack overflow on deep layouts and recycles every child node.
      */
     private int traverseHierarchyIterative(@NonNull AccessibilityNodeInfo root,
-                                         @NonNull Set<String> outTexts,
+                                         @NonNull List<ScreenHierarchySnapshot.ScreenTextItem> outItems,
                                          @NonNull List<ScreenHierarchySnapshot.ButtonState> outButtons,
                                          @NonNull String[] outDiscoveredTitle,
-                                         @NonNull boolean[] outTruncated) {
+                                         @NonNull boolean[] outTruncated,
+                                         int screenWidth,
+                                         int screenHeight) {
         Deque<NodeDepth> queue = new ArrayDeque<>(64);
         queue.add(new NodeDepth(root, 0, false));
         int visited = 0;
@@ -471,7 +487,7 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
                         break;
                     }
 
-                    extractNodeData(node, outTexts, outButtons, outDiscoveredTitle);
+                    extractNodeData(node, outItems, outButtons, outDiscoveredTitle, screenWidth, screenHeight);
 
                     if (current.depth < MAX_TREE_DEPTH) {
                         int childCount = node.getChildCount();
@@ -507,18 +523,37 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
     }
 
     private void extractNodeData(@NonNull AccessibilityNodeInfo node,
-                                 @NonNull Set<String> outTexts,
+                                 @NonNull List<ScreenHierarchySnapshot.ScreenTextItem> outItems,
                                  @NonNull List<ScreenHierarchySnapshot.ButtonState> outButtons,
-                                 @NonNull String[] outDiscoveredTitle) {
+                                 @NonNull String[] outDiscoveredTitle,
+                                 int screenWidth,
+                                 int screenHeight) {
         if (!node.isVisibleToUser()) {
             return;
         }
 
+        String viewId = node.getViewIdResourceName() != null ? node.getViewIdResourceName() : "";
+        Rect bounds = new Rect();
+        node.getBoundsInScreen(bounds);
+        CharSequence className = node.getClassName();
+
+        boolean isHeading = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && node.isHeading();
+        boolean isToolbarTitle = viewId.contains("toolbar")
+                || viewId.contains("action_bar")
+                || viewId.contains("contact_name")
+                || viewId.contains("conversation_contact_name")
+                || viewId.endsWith(":id/title");
+        boolean isMediaNode = ScreenHierarchySnapshot.isMediaClassOrId(className, viewId);
+        int boxWidth = bounds.width();
+        int boxHeight = bounds.height();
+        boolean isLargeMedia = isMediaNode && boxWidth >= 120 && boxHeight >= 120;
+
         String primaryLabel = "";
-        if (outTexts.size() < MAX_TEXT_ENTRIES) {
+        if (outItems.size() < MAX_TEXT_ENTRIES) {
             if (node.isPassword()) {
                 primaryLabel = "[REDACTED_PASSWORD]";
-                outTexts.add(primaryLabel);
+                outItems.add(new ScreenHierarchySnapshot.ScreenTextItem(
+                        primaryLabel, "input", viewId, bounds.top, bounds.left, bounds.right, bounds.bottom, true));
             } else {
                 String text = ScreenHierarchySnapshot.sanitizeText(
                         node.getText(), ScreenHierarchySnapshot.MAX_TEXT_LENGTH);
@@ -530,33 +565,57 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
                             node.getHintText(), ScreenHierarchySnapshot.MAX_TEXT_LENGTH);
                 }
 
+                String chosenText = "";
                 if (!text.isEmpty()) {
-                    outTexts.add(text);
-                    primaryLabel = text;
+                    chosenText = text;
+                } else if (isMediaNode && !contentDesc.isEmpty()) {
+                    chosenText = "[Media] " + contentDesc;
+                } else if (isLargeMedia) {
+                    chosenText = "[Photo/Media " + boxWidth + "x" + boxHeight + "]";
+                } else if (!contentDesc.isEmpty() && node.getChildCount() == 0) {
+                    chosenText = contentDesc;
+                } else if (!contentDesc.isEmpty() && !node.isClickable()) {
+                    chosenText = contentDesc;
+                } else if (!hint.isEmpty() && node.isEditable()) {
+                    chosenText = "hint:" + hint;
                 }
-                if (!contentDesc.isEmpty()) {
-                    outTexts.add(contentDesc);
-                    if (primaryLabel.isEmpty()) primaryLabel = contentDesc;
-                }
-                if (!hint.isEmpty() && primaryLabel.isEmpty()) {
-                    outTexts.add("hint:" + hint);
-                    primaryLabel = hint;
+
+                if (!chosenText.isEmpty()) {
+                    primaryLabel = chosenText;
+                    String role = ScreenHierarchySnapshot.classifyNodeRole(
+                            bounds.left,
+                            bounds.top,
+                            bounds.right,
+                            bounds.bottom,
+                            screenWidth,
+                            screenHeight,
+                            node.isEditable(),
+                            isHeading || isToolbarTitle,
+                            isMediaNode,
+                            viewId
+                    );
+                    outItems.add(new ScreenHierarchySnapshot.ScreenTextItem(
+                            chosenText,
+                            role,
+                            viewId,
+                            bounds.top,
+                            bounds.left,
+                            bounds.right,
+                            bounds.bottom,
+                            node.isEditable()
+                    ));
+                } else if (!contentDesc.isEmpty()) {
+                    primaryLabel = contentDesc;
                 }
             }
         }
 
-        String viewId = node.getViewIdResourceName() != null ? node.getViewIdResourceName() : "";
-        if (outDiscoveredTitle[0].isEmpty() && !primaryLabel.isEmpty() && !node.isPassword()) {
-            boolean isHeading = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && node.isHeading();
-            boolean isToolbarTitle = viewId.contains("toolbar")
-                    || viewId.contains("action_bar")
-                    || viewId.endsWith(":id/title");
+        if (outDiscoveredTitle[0].isEmpty() && !primaryLabel.isEmpty() && !node.isPassword() && !isMediaNode) {
             if (isHeading || isToolbarTitle) {
                 outDiscoveredTitle[0] = primaryLabel;
             }
         }
 
-        CharSequence className = node.getClassName();
         boolean isButtonControl = ScreenHierarchySnapshot.isButtonLikeClass(className)
                 || node.isClickable()
                 || node.isCheckable();
@@ -640,6 +699,43 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
             }
         }
         return "";
+    }
+
+    @Nullable
+    private AccessibilityNodeInfo resolveActiveWindowRoot(@NonNull String expectedPackage) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            List<AccessibilityWindowInfo> windows = null;
+            AccessibilityNodeInfo matchedRoot = null;
+            try {
+                windows = getWindows();
+                if (windows != null) {
+                    for (AccessibilityWindowInfo win : windows) {
+                        if (win == null || win.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
+                        if (!win.isFocused() && !win.isActive()) continue;
+                        AccessibilityNodeInfo root = win.getRoot();
+                        if (root != null) {
+                            CharSequence pkg = root.getPackageName();
+                            if (pkg != null && expectedPackage.equals(pkg.toString())) {
+                                matchedRoot = root;
+                                break;
+                            }
+                            safeRecycle(root);
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (windows != null) {
+                    for (AccessibilityWindowInfo win : windows) {
+                        safeRecycleWindow(win);
+                    }
+                }
+            }
+            if (matchedRoot != null) {
+                return matchedRoot;
+            }
+        }
+        return safeGetRootInActiveWindow();
     }
 
     @Nullable

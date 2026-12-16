@@ -4,18 +4,64 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Immutable, memory-bounded snapshot of a captured screen UI hierarchy.
+ * Captures readable text items with spatial screen coordinates (top/left/right/bottom)
+ * and semantic roles (header, incoming, outgoing, input, content) so chat and feed apps
+ * render cleanly on the dashboard.
  */
 public final class ScreenHierarchySnapshot {
 
-    public static final int MAX_TEXT_LENGTH = 256;
-    public static final int MAX_LOG_JSON_CHARS = 8192;
+    public static final int MAX_TEXT_LENGTH = 512;
+    public static final int MAX_LOG_JSON_CHARS = 24576;
+
+    public static final class ScreenTextItem {
+        public final String text;
+        public final String role; // "header" | "incoming" | "outgoing" | "input" | "content"
+        public final String viewId;
+        public final int top;
+        public final int left;
+        public final int right;
+        public final int bottom;
+        public final boolean editable;
+
+        public ScreenTextItem(String text,
+                              String role,
+                              String viewId,
+                              int top,
+                              int left,
+                              int right,
+                              int bottom,
+                              boolean editable) {
+            this.text = text != null ? text : "";
+            this.role = role != null ? role : "content";
+            this.viewId = viewId != null ? viewId : "";
+            this.top = top;
+            this.left = left;
+            this.right = right;
+            this.bottom = bottom;
+            this.editable = editable;
+        }
+
+        public void appendJson(StringBuilder sb) {
+            sb.append('{');
+            appendJsonField(sb, "t", text, true);
+            appendJsonField(sb, "role", role, false);
+            if (editable) appendJsonBoolField(sb, "edit", true, false);
+            if (!viewId.isEmpty()) appendJsonField(sb, "id", viewId, false);
+            sb.append(",\"y\":").append(top);
+            sb.append(",\"x\":").append(left);
+            sb.append('}');
+        }
+    }
 
     public static final class ButtonState {
         public final String viewId;
@@ -89,6 +135,7 @@ public final class ScreenHierarchySnapshot {
     public final String eventTypeName;
     public final long timestampMs;
     public final List<String> textEntries;
+    public final List<ScreenTextItem> textItems;
     public final List<ButtonState> buttonStates;
     public final String contentHash;
     public final int visitedNodes;
@@ -103,12 +150,29 @@ public final class ScreenHierarchySnapshot {
                                    String contentHash,
                                    int visitedNodes,
                                    boolean truncated) {
+        this(packageName, windowTitle, eventTypeName, timestampMs,
+                textEntries, Collections.emptyList(), buttonStates, contentHash, visitedNodes, truncated);
+    }
+
+    public ScreenHierarchySnapshot(String packageName,
+                                   String windowTitle,
+                                   String eventTypeName,
+                                   long timestampMs,
+                                   List<String> textEntries,
+                                   List<ScreenTextItem> textItems,
+                                   List<ButtonState> buttonStates,
+                                   String contentHash,
+                                   int visitedNodes,
+                                   boolean truncated) {
         this.packageName = packageName != null ? packageName : "";
         this.windowTitle = windowTitle != null ? windowTitle : "";
         this.eventTypeName = eventTypeName != null ? eventTypeName : "";
         this.timestampMs = timestampMs;
         this.textEntries = textEntries != null
                 ? Collections.unmodifiableList(new ArrayList<>(textEntries))
+                : Collections.emptyList();
+        this.textItems = textItems != null
+                ? Collections.unmodifiableList(new ArrayList<>(textItems))
                 : Collections.emptyList();
         this.buttonStates = buttonStates != null
                 ? Collections.unmodifiableList(new ArrayList<>(buttonStates))
@@ -119,7 +183,7 @@ public final class ScreenHierarchySnapshot {
     }
 
     public String toCompactJson() {
-        StringBuilder sb = new StringBuilder(512);
+        StringBuilder sb = new StringBuilder(1024);
         sb.append('{');
         appendJsonField(sb, "pkg", packageName, true);
         appendJsonField(sb, "title", windowTitle, false);
@@ -136,6 +200,15 @@ public final class ScreenHierarchySnapshot {
         }
         sb.append(']');
 
+        if (!textItems.isEmpty()) {
+            sb.append(",\"items\":[");
+            for (int i = 0; i < textItems.size(); i++) {
+                if (i > 0) sb.append(',');
+                textItems.get(i).appendJson(sb);
+            }
+            sb.append(']');
+        }
+
         sb.append(",\"buttons\":[");
         for (int i = 0; i < buttonStates.size(); i++) {
             if (i > 0) sb.append(',');
@@ -147,6 +220,101 @@ public final class ScreenHierarchySnapshot {
             return sb.substring(0, MAX_LOG_JSON_CHARS) + "...(truncated)";
         }
         return sb.toString();
+    }
+
+    /**
+     * Classifies spatial alignment of a visible text node into semantic screen role.
+     */
+    public static String classifyNodeRole(int left,
+                                          int top,
+                                          int right,
+                                          int bottom,
+                                          int screenWidth,
+                                          int screenHeight,
+                                          boolean editable,
+                                          boolean isHeadingOrToolbar,
+                                          boolean isMediaNode,
+                                          String viewId) {
+        if (editable) {
+            return "input";
+        }
+        String idLower = viewId != null ? viewId.toLowerCase(Locale.US) : "";
+        if (isHeadingOrToolbar
+                || idLower.contains("toolbar")
+                || idLower.contains("contact_name")
+                || idLower.contains("conversation_contact_name")
+                || idLower.contains("action_bar_title")
+                || idLower.contains("url_bar")
+                || (screenHeight > 0 && top >= 0 && bottom <= (int) (screenHeight * 0.14))) {
+            return "header";
+        }
+
+        String sidePrefix = "";
+        if (screenWidth > 0 && right > left) {
+            int centerX = (left + right) / 2;
+            int width = right - left;
+            boolean isNarrowOrBubble = width < (int) (screenWidth * 0.86);
+            if (isNarrowOrBubble) {
+                if (left > (int) (screenWidth * 0.22) && centerX >= (int) (screenWidth * 0.56)) {
+                    sidePrefix = "outgoing";
+                } else if (left <= (int) (screenWidth * 0.18) && centerX <= (int) (screenWidth * 0.48)) {
+                    sidePrefix = "incoming";
+                }
+            }
+        }
+
+        if (isMediaNode) {
+            if ("outgoing".equals(sidePrefix)) return "media_outgoing";
+            if ("incoming".equals(sidePrefix)) return "media_incoming";
+            return "media";
+        }
+
+        return sidePrefix.isEmpty() ? "content" : sidePrefix;
+    }
+
+    public static boolean isMediaClassOrId(CharSequence className, String viewId) {
+        String cls = className != null ? className.toString().toLowerCase(Locale.US) : "";
+        String id = viewId != null ? viewId.toLowerCase(Locale.US) : "";
+        if (cls.endsWith("imageview") || cls.endsWith("videoview") || cls.endsWith("surfaceview")) {
+            return !id.contains("icon") && !id.contains("avatar") && !id.contains("emoji")
+                    && !id.contains("back") && !id.contains("send") && !id.contains("status");
+        }
+        return id.contains("photo") || id.contains("image_view") || id.contains("media")
+                || id.contains("video") || id.contains("thumbnail") || id.contains("sticker")
+                || id.contains("attachment") || id.contains("voice_note");
+    }
+
+    /**
+     * Sorts captured text items in natural top-to-bottom, left-to-right reading order
+     * and removes immediate duplicate lines while preserving spatial metadata.
+     */
+    public static List<ScreenTextItem> orderAndDeduplicateItems(List<ScreenTextItem> rawItems) {
+        if (rawItems == null || rawItems.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<ScreenTextItem> sorted = new ArrayList<>(rawItems);
+        Collections.sort(sorted, new Comparator<ScreenTextItem>() {
+            @Override
+            public int compare(ScreenTextItem a, ScreenTextItem b) {
+                int yBucketA = a.top / 16;
+                int yBucketB = b.top / 16;
+                if (yBucketA != yBucketB) {
+                    return Integer.compare(yBucketA, yBucketB);
+                }
+                return Integer.compare(a.left, b.left);
+            }
+        });
+
+        List<ScreenTextItem> deduped = new ArrayList<>(sorted.size());
+        Set<String> seenTextRole = new LinkedHashSet<>();
+        for (ScreenTextItem item : sorted) {
+            if (item == null || item.text.isEmpty()) continue;
+            String key = item.text + "|" + item.role;
+            if (seenTextRole.add(key)) {
+                deduped.add(item);
+            }
+        }
+        return deduped;
     }
 
     private static void appendJsonField(StringBuilder sb, String key, String value, boolean first) {

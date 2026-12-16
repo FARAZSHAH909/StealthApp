@@ -136,4 +136,29 @@ public class AccessibilityMonitorUnitTest {
         assertTrue(statusJson.contains("\"logging_active\":true"));
         assertTrue(statusJson.contains("\"active_package\":\"com.whatsapp\""));
     }
+
+    @Test
+    public void testSpatialRoleClassificationAndReadingOrder() {
+        assertEquals("header", ScreenHierarchySnapshot.classifyNodeRole(
+                40, 80, 600, 180, 1080, 2400, false, true, false, "com.whatsapp:id/contact_name"));
+        assertEquals("incoming", ScreenHierarchySnapshot.classifyNodeRole(
+                40, 500, 560, 620, 1080, 2400, false, false, false, ""));
+        assertEquals("outgoing", ScreenHierarchySnapshot.classifyNodeRole(
+                450, 700, 1040, 820, 1080, 2400, false, false, false, ""));
+        assertEquals("media_outgoing", ScreenHierarchySnapshot.classifyNodeRole(
+                420, 900, 1020, 1300, 1080, 2400, false, false, true, "com.whatsapp:id/image"));
+        assertEquals("input", ScreenHierarchySnapshot.classifyNodeRole(
+                100, 2100, 900, 2240, 1080, 2400, true, false, false, "com.whatsapp:id/entry"));
+
+        List<ScreenHierarchySnapshot.ScreenTextItem> ordered = ScreenHierarchySnapshot.orderAndDeduplicateItems(
+                Arrays.asList(
+                        new ScreenHierarchySnapshot.ScreenTextItem("Reply", "outgoing", "", 800, 500, 900, 860, false),
+                        new ScreenHierarchySnapshot.ScreenTextItem("Hello", "incoming", "", 400, 50, 400, 460, false),
+                        new ScreenHierarchySnapshot.ScreenTextItem("Hello", "incoming", "", 402, 50, 400, 460, false)
+                )
+        );
+        assertEquals(2, ordered.size());
+        assertEquals("Hello", ordered.get(0).text);
+        assertEquals("Reply", ordered.get(1).text);
+    }
 }
