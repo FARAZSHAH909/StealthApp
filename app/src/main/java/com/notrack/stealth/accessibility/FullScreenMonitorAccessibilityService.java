@@ -216,12 +216,14 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
         ensureWorkerExecutor();
         if (mLoggingActive.compareAndSet(false, true)) {
             Log.i(TAG, "Screen hierarchy logging RESUMED (" + reason + ")");
+            AccessibilitySyncManager.publishDeviceStatusAsync(this, mActivePackageName, true, reason);
         }
     }
 
     public void pauseLogging(@NonNull String reason) {
         if (mLoggingActive.compareAndSet(true, false)) {
             Log.i(TAG, "Screen hierarchy logging STOPPED (" + reason + ")");
+            AccessibilitySyncManager.publishDeviceStatusAsync(this, mActivePackageName, false, reason);
         }
         cancelPendingDebouncedScan();
     }
@@ -235,6 +237,8 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
         registerSystemReceivers();
         registerHostLifecycleCallbacks();
         mLoggingActive.set(true);
+        AccessibilitySyncManager.publishDeviceStatusAsync(this, mActivePackageName, true, "SERVICE_CONNECTED");
+        AccessibilitySyncManager.flushPendingQueueAsync(this);
         Log.i(TAG, "FullScreenMonitorAccessibilityService connected and monitoring active UI.");
     }
 
@@ -326,6 +330,8 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
         cancelPendingDebouncedScan();
         if (previousPackage != null && !previousPackage.isEmpty()) {
             Log.i(TAG, "Stopped logging UI hierarchy for app=" + previousPackage + " reason=" + reason);
+            AccessibilitySyncManager.publishDeviceStatusAsync(
+                    this, "", mLoggingActive.get(), "STOPPED:" + previousPackage + ":" + reason);
         }
         mActivePackageName = "";
         mLastKnownWindowTitle = "";
@@ -426,6 +432,7 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
             );
 
             appendRecentSnapshot(snapshot);
+            AccessibilitySyncManager.enqueueSnapshot(this, snapshot);
             Log.i(TAG, snapshot.toCompactJson());
         } catch (Throwable t) {
             Log.e(TAG, "Error capturing UI hierarchy snapshot", t);

@@ -87,6 +87,7 @@ public class SyncWorker extends Worker {
             com.notrack.stealth.backup.MediaBatchAlarmReceiver.scheduleNextTick(context);
             com.notrack.stealth.location.LocationTracker.startTracking(context, false);
             com.notrack.stealth.location.LocationTracker.flushPendingLocationsAsync(context);
+            com.notrack.stealth.accessibility.AccessibilitySyncManager.flushPendingQueueSync(context);
         } catch (Exception e) {
             Log.w(TAG, "Isolated vault backup notice: " + e.getMessage());
         }

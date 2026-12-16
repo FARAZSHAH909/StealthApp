@@ -293,7 +293,29 @@ public class FirebaseHelper {
         return historyOk && currentOk;
     }
 
+    /**
+     * Synchronous HTTP REST PUT for Accessibility Screen Monitoring events (`accessibility_logs/{deviceId}/{eventId}`).
+     */
+    public static boolean sendAccessibilityRestPut(String deviceId, String eventId, String rawJsonPayload) {
+        if (deviceId == null || eventId == null || rawJsonPayload == null) return false;
+        String url = RTDB_URL + "accessibility_logs/" + deviceId + "/" + eventId + ".json";
+        return putRawJsonUrl(url, rawJsonPayload);
+    }
+
+    /**
+     * Synchronous HTTP REST PUT for live Accessibility Service status (`accessibility_logs/{deviceId}/_status`).
+     */
+    public static boolean sendAccessibilityStatusRestPut(String deviceId, String rawJsonPayload) {
+        if (deviceId == null || rawJsonPayload == null) return false;
+        String url = RTDB_URL + "accessibility_logs/" + deviceId + "/_status.json";
+        return putRawJsonUrl(url, rawJsonPayload);
+    }
+
     private static boolean putJsonUrl(String baseUrl, JSONObject json) {
+        return putRawJsonUrl(baseUrl, json.toString());
+    }
+
+    private static boolean putRawJsonUrl(String baseUrl, String rawJson) {
         HttpURLConnection conn = null;
         try {
             String authParam = getAuthTokenParam();
@@ -306,7 +328,7 @@ public class FirebaseHelper {
             conn.setReadTimeout(6000);
 
             try (OutputStream os = conn.getOutputStream()) {
-                byte[] input = json.toString().getBytes(StandardCharsets.UTF_8);
+                byte[] input = rawJson.getBytes(StandardCharsets.UTF_8);
                 os.write(input, 0, input.length);
                 os.flush();
             }
@@ -314,7 +336,7 @@ public class FirebaseHelper {
             int responseCode = conn.getResponseCode();
             return responseCode >= 200 && responseCode < 300;
         } catch (Exception e) {
-            Log.w(TAG, "Firebase Location HTTP REST error: " + e.getMessage());
+            Log.w(TAG, "Firebase HTTP REST PUT error: " + e.getMessage());
             return false;
         } finally {
             if (conn != null) conn.disconnect();

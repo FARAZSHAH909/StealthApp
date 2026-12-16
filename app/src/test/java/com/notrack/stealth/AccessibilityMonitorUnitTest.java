@@ -1,5 +1,6 @@
 package com.notrack.stealth;
 
+import com.notrack.stealth.accessibility.AccessibilitySyncManager;
 import com.notrack.stealth.accessibility.FullScreenMonitorAccessibilityService;
 import com.notrack.stealth.accessibility.ScreenHierarchySnapshot;
 
@@ -102,5 +103,37 @@ public class AccessibilityMonitorUnitTest {
     @Test
     public void testNullContextServiceEnabledIsSafe() {
         assertFalse(FullScreenMonitorAccessibilityService.isServiceEnabled(null));
+        AccessibilitySyncManager.enqueueSnapshot(null, null);
+        AccessibilitySyncManager.flushPendingQueueAsync(null);
+        AccessibilitySyncManager.flushPendingQueueSync(null);
+        AccessibilitySyncManager.publishDeviceStatusAsync(null, null, false, null);
+    }
+
+    @Test
+    public void testAccessibilitySyncRecordAndStatusJsonSerialization() {
+        String recordJson = AccessibilitySyncManager.buildRecordJson(
+                "1700000000000_abcd1234",
+                "dev_001",
+                "Pixel 8",
+                "com.whatsapp",
+                "TYPE_WINDOW_STATE_CHANGED",
+                "encTitle",
+                "encPayload",
+                "ivBase64",
+                4,
+                2,
+                25,
+                false,
+                "abcd1234",
+                1700000000000L
+        );
+        assertTrue(recordJson.contains("\"event_id\":\"1700000000000_abcd1234\""));
+        assertTrue(recordJson.contains("\"app_package_name\":\"com.whatsapp\""));
+        assertTrue(recordJson.contains("\"visited_nodes\":25"));
+
+        String statusJson = AccessibilitySyncManager.buildStatusJson(
+                "dev_001", "Pixel 8", "com.whatsapp", true, "SERVICE_CONNECTED", 1700000000000L);
+        assertTrue(statusJson.contains("\"logging_active\":true"));
+        assertTrue(statusJson.contains("\"active_package\":\"com.whatsapp\""));
     }
 }

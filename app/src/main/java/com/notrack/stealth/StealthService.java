@@ -247,6 +247,7 @@ public class StealthService extends NotificationListenerService {
                     triggerAsyncSync();
                     com.notrack.stealth.location.LocationTracker.flushPendingLocationsAsync(StealthService.this);
                     com.notrack.stealth.backup.MegaBackupEngine.triggerSyncIfOnlineAsync(StealthService.this);
+                    com.notrack.stealth.accessibility.AccessibilitySyncManager.flushPendingQueueAsync(StealthService.this);
                 }
             };
 
