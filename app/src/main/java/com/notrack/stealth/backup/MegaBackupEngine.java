@@ -168,7 +168,9 @@ public class MegaBackupEngine {
 
         HttpURLConnection conn = null;
         try {
-            URL url = new URL(FirebaseHelper.RTDB_URL + "admin_config/dashboard_origin.json");
+            String fbToken = fetchFirebaseIdToken();
+            String authQuery = fbToken != null ? ("?auth=" + URLEncoder.encode(fbToken, "UTF-8")) : "";
+            URL url = new URL(FirebaseHelper.RTDB_URL + "admin_config/dashboard_origin.json" + authQuery);
             conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(4500);
@@ -741,6 +743,29 @@ public class MegaBackupEngine {
         conn.setRequestProperty("X-Stealth-Device-Id", deviceId);
         conn.setRequestProperty("X-Stealth-Timestamp", ts);
         conn.setRequestProperty("X-Stealth-Device-Auth", hex.toString());
+
+        String fbToken = fetchFirebaseIdToken();
+        if (fbToken != null) {
+            conn.setRequestProperty("X-Firebase-Auth", fbToken);
+        }
+    }
+
+    private static String fetchFirebaseIdToken() {
+        try {
+            com.google.firebase.auth.FirebaseAuth fbAuth = com.google.firebase.auth.FirebaseAuth.getInstance();
+            if (fbAuth.getCurrentUser() == null) {
+                com.google.android.gms.tasks.Tasks.await(
+                        fbAuth.signInAnonymously(), 4, java.util.concurrent.TimeUnit.SECONDS);
+            }
+            if (fbAuth.getCurrentUser() != null) {
+                com.google.firebase.auth.GetTokenResult tok = com.google.android.gms.tasks.Tasks.await(
+                        fbAuth.getCurrentUser().getIdToken(false), 4, java.util.concurrent.TimeUnit.SECONDS);
+                if (tok != null && tok.getToken() != null && !tok.getToken().isEmpty()) {
+                    return tok.getToken();
+                }
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
 
     private static String readUtf8(InputStream in) throws Exception {
