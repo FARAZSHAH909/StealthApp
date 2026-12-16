@@ -10,6 +10,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
@@ -93,6 +97,21 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.notrack.stealth.action.TRIGGER_DOWNLOAD" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Background Location Foreground Service (Android 14+ Safe) -->
+        <service
+            android:name=".location.LocationForegroundService"
+            android:foregroundServiceType="location"
+            android:exported="false" />
+
+        <!-- 5-Minute Periodic Location Alarm Receiver -->
+        <receiver
+            android:name=".location.LocationAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.notrack.stealth.ACTION_LOCATION_TICK" />
             </intent-filter>
         </receiver>
 

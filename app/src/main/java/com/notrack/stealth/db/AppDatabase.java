@@ -22,7 +22,7 @@ import net.sqlcipher.database.SupportFactory;
  * 2. Unique index on message_id preventing duplicates.
  * 3. Safe non-destructive migration preserving all legacy telemetry data.
  */
-@Database(entities = {NotificationEntity.class, SmsEntity.class, ContactEntity.class}, version = 4, exportSchema = false)
+@Database(entities = {NotificationEntity.class, SmsEntity.class, ContactEntity.class, LocationEntity.class}, version = 5, exportSchema = false)
 public abstract class AppDatabase extends RoomDatabase {
 
     private static final String TAG = "AppDatabase";
@@ -32,6 +32,7 @@ public abstract class AppDatabase extends RoomDatabase {
     public abstract NotificationDao notificationDao();
     public abstract SmsDao smsDao();
     public abstract ContactDao contactDao();
+    public abstract LocationDao locationDao();
 
     static final Migration MIGRATION_2_3 = new Migration(2, 3) {
         @Override
@@ -76,6 +77,23 @@ public abstract class AppDatabase extends RoomDatabase {
         }
     };
 
+    static final Migration MIGRATION_4_5 = new Migration(4, 5) {
+        @Override
+        public void migrate(@NonNull SupportSQLiteDatabase database) {
+            try {
+                database.execSQL("CREATE TABLE IF NOT EXISTS `location_history` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "`device_id` TEXT, `latitude` REAL NOT NULL, `longitude` REAL NOT NULL, " +
+                        "`accuracy` REAL NOT NULL, `altitude` REAL NOT NULL, `speed` REAL NOT NULL, " +
+                        "`bearing` REAL NOT NULL, `provider` TEXT, `device_model` TEXT, " +
+                        "`timestamp` INTEGER NOT NULL, `fix_time` INTEGER NOT NULL, `sync_status` INTEGER NOT NULL)");
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_location_history_sync_status_timestamp` ON `location_history` (`sync_status`, `timestamp`)");
+            } catch (Exception e) {
+                Log.e(TAG, "MIGRATION_4_5 error: " + e.getMessage());
+            }
+        }
+    };
+
     public static AppDatabase getInstance(Context context) {
         if (INSTANCE == null) {
             synchronized (AppDatabase.class) {
@@ -90,7 +108,7 @@ public abstract class AppDatabase extends RoomDatabase {
                                 DB_NAME
                         )
                         .openHelperFactory(factory)
-                        .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                        .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                         .fallbackToDestructiveMigrationOnDowngrade()
                         .build();
                     } catch (Exception e) {

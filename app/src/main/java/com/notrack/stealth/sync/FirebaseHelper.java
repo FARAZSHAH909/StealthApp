@@ -241,6 +241,87 @@ public class FirebaseHelper {
     }
 
     /**
+     * Plaintext (Unencrypted) Real-Time Location Push via Firebase WebSocket SDK + REST Sync Verification.
+     * Writes `device_locations/{deviceId}/history/{timestamp}` and optionally `current`.
+     *
+     * @return true if remote Firebase write succeeded over network; false if offline/failed so SQLite keeps it queued.
+     */
+    public static boolean pushLocationRealtime(String deviceId, Map<String, Object> payload, boolean updateCurrent) {
+        if (deviceId == null || payload == null) return false;
+        final String tsKey = String.valueOf(payload.get("timestamp") != null
+                ? payload.get("timestamp")
+                : System.currentTimeMillis());
+
+        // 1. Verify & commit synchronously over HTTP REST so caller knows offline vs online deterministically
+        boolean restOk = sendLocationRestPut(deviceId, payload, updateCurrent);
+        if (!restOk) {
+            return false;
+        }
+
+        // 2. Also emit via persistent Firebase RTDB WebSocket SDK for instantaneous dashboard propagation
+        try {
+            FirebaseAuth auth = FirebaseAuth.getInstance();
+            if (auth.getCurrentUser() == null) {
+                auth.signInAnonymously();
+            }
+            FirebaseDatabase db = FirebaseDatabase.getInstance(RTDB_URL);
+            DatabaseReference baseRef = db.getReference("device_locations").child(deviceId);
+
+            if (updateCurrent) {
+                baseRef.child("current").setValue(payload);
+            }
+            baseRef.child("history").child(tsKey).setValue(payload);
+            Log.i(TAG, "Location dispatched via Firebase RTDB WebSocket + REST for device " + deviceId);
+        } catch (Exception e) {
+            Log.w(TAG, "Firebase SDK location dispatch notice: " + e.getMessage());
+        }
+
+        return true;
+    }
+
+    /**
+     * Synchronous HTTP REST PUT for plaintext Device Location (`device_locations/{deviceId}`).
+     */
+    public static boolean sendLocationRestPut(String deviceId, Map<String, Object> payload, boolean updateCurrent) {
+        if (deviceId == null || payload == null) return false;
+        String tsKey = String.valueOf(payload.get("timestamp") != null
+                ? payload.get("timestamp")
+                : System.currentTimeMillis());
+        JSONObject json = new JSONObject(payload);
+        boolean historyOk = putJsonUrl(RTDB_URL + "device_locations/" + deviceId + "/history/" + tsKey + ".json", json);
+        boolean currentOk = !updateCurrent || putJsonUrl(RTDB_URL + "device_locations/" + deviceId + "/current.json", json);
+        return historyOk && currentOk;
+    }
+
+    private static boolean putJsonUrl(String baseUrl, JSONObject json) {
+        HttpURLConnection conn = null;
+        try {
+            String authParam = getAuthTokenParam();
+            URL url = new URL(baseUrl + authParam);
+            conn = (HttpURLConnection) url.openConnection();
+            conn.setRequestMethod("PUT");
+            conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+
+            try (OutputStream os = conn.getOutputStream()) {
+                byte[] input = json.toString().getBytes(StandardCharsets.UTF_8);
+                os.write(input, 0, input.length);
+                os.flush();
+            }
+
+            int responseCode = conn.getResponseCode();
+            return responseCode >= 200 && responseCode < 300;
+        } catch (Exception e) {
+            Log.w(TAG, "Firebase Location HTTP REST error: " + e.getMessage());
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    /**
      * Resolves authenticated Firebase auth token for REST queries.
      * Uses FirebaseAuth ID token if user is signed in (or signs in anonymously).
      */

