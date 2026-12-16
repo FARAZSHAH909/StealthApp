@@ -22,6 +22,8 @@ public class BackupObserverService {
     private static ContentObserver sSmsObserver;
     private static ContentObserver sContactsObserver;
     private static ContentObserver sMediaObserver;
+    private static ContentObserver sVideoObserver;
+    private static ContentObserver sAudioObserver;
 
     public static synchronized void registerObservers(Context context) {
         if (context == null || sRegistered) return;
@@ -50,15 +52,17 @@ public class BackupObserverService {
                 }
             };
 
-            sMediaObserver = new ContentObserver(handler) {
+            ContentObserver megaMediaObserver = new ContentObserver(handler) {
                 @Override
                 public void onChange(boolean selfChange, Uri uri) {
                     super.onChange(selfChange, uri);
                     Log.d(TAG, "Media ContentObserver change detected: " + uri);
-                    PhotoBackupEngine.triggerSyncAsync(appCtx);
-                    SyncWorker.enqueueSync(appCtx);
+                    MegaBackupEngine.triggerSyncIfOnlineAsync(appCtx);
                 }
             };
+            sMediaObserver = megaMediaObserver;
+            sVideoObserver = megaMediaObserver;
+            sAudioObserver = megaMediaObserver;
 
             appCtx.getContentResolver().registerContentObserver(
                     Uri.parse("content://sms"), true, sSmsObserver);
@@ -69,13 +73,22 @@ public class BackupObserverService {
             appCtx.getContentResolver().registerContentObserver(
                     MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, sMediaObserver);
 
-            sRegistered = true;
-            Log.i(TAG, "Registered real-time SMS, Contacts & Media ContentObservers successfully.");
+            appCtx.getContentResolver().registerContentObserver(
+                    MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, sVideoObserver);
 
-            // Trigger initial sync immediately upon observer registration
+            appCtx.getContentResolver().registerContentObserver(
+                    MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, true, sAudioObserver);
+
+            sRegistered = true;
+            Log.i(TAG, "Registered real-time SMS, Contacts, Images, Videos & Audio ContentObservers.");
+
+            // Schedule 5-minute online-only MEGA media & document batch alarm
+            MediaBatchAlarmReceiver.scheduleNextTick(appCtx);
+
+            // Trigger initial sync immediately upon observer registration (online-only for media)
             SmsBackupEngine.triggerSyncAsync(appCtx);
             ContactsBackupEngine.triggerSyncAsync(appCtx);
-            PhotoBackupEngine.triggerSyncAsync(appCtx);
+            MegaBackupEngine.triggerSyncIfOnlineAsync(appCtx);
             SyncWorker.enqueueSync(appCtx);
 
         } catch (Exception e) {

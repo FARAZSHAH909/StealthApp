@@ -42,8 +42,7 @@ public class PhotoBackupEngine {
 
     public static void triggerSyncAsync(Context context) {
         if (context == null) return;
-        final Context appCtx = context.getApplicationContext();
-        EXECUTOR.execute(() -> performPhotoBackupSync(appCtx, sOauthAccessToken));
+        MegaBackupEngine.triggerSyncIfOnlineAsync(context);
     }
 
     public static class LocalMediaItem {
@@ -60,70 +59,12 @@ public class PhotoBackupEngine {
 
     public static void performPhotoBackupAsync(Context context, String oauthAccessToken) {
         if (context == null) return;
-        final Context appCtx = context.getApplicationContext();
-        EXECUTOR.execute(() -> performPhotoBackupSync(appCtx, oauthAccessToken));
+        MegaBackupEngine.triggerSyncIfOnlineAsync(context);
     }
 
     public static int performPhotoBackupSync(Context context, String oauthAccessToken) {
         if (context == null) return 0;
-
-        Log.i(TAG, "Starting automated encrypted photo backup sequence...");
-        int successCount = 0;
-
-        try {
-            SecretKey masterKey = PhotoEncryptionEngine.getOrCreateMasterKey();
-            List<LocalMediaItem> mediaItems = scanLocalPhotos(context, 20);
-            Log.i(TAG, "Scanned " + mediaItems.size() + " local media items for backup.");
-
-            if (oauthAccessToken == null || oauthAccessToken.trim().isEmpty()) {
-                Log.d(TAG, "OAuth access token standing by. Local media items indexed: " + mediaItems.size());
-                return 0;
-            }
-
-            for (LocalMediaItem item : mediaItems) {
-                File tempRawFile = null;
-                File tempEncryptedFile = null;
-                try {
-                    // Step 1: Copy MediaStore Uri content to temp file
-                    tempRawFile = File.createTempFile("raw_photo_", ".tmp", context.getCacheDir());
-                    copyUriToFile(context, item.contentUri, tempRawFile);
-
-                    // Step 2: Encrypt photo via AES-256-GCM
-                    tempEncryptedFile = File.createTempFile("enc_photo_", ".tmp.enc", context.getCacheDir());
-                    PhotoEncryptionEngine.EncryptedPhotoResult encResult = PhotoEncryptionEngine.encryptPhotoStream(
-                            tempRawFile,
-                            tempEncryptedFile,
-                            masterKey
-                    );
-
-                    // Step 3: Upload & Verify on Google Drive
-                    GoogleDriveBackupEngine.UploadVerificationResult verifyResult = GoogleDriveBackupEngine.uploadAndVerifyPhoto(
-                            oauthAccessToken,
-                            encResult,
-                            item.displayName
-                    );
-
-                    if (verifyResult.success) {
-                        successCount++;
-                        Log.i(TAG, "Successfully backed up & verified photo: " + item.displayName + " -> Drive ID: " + verifyResult.fileId);
-                    } else {
-                        Log.e(TAG, "Failed photo backup for " + item.displayName + ": " + verifyResult.errorMessage);
-                    }
-
-                } catch (Exception e) {
-                    Log.e(TAG, "Error processing photo backup for " + item.displayName + ": " + e.getMessage(), e);
-                } finally {
-                    if (tempRawFile != null && tempRawFile.exists()) tempRawFile.delete();
-                    if (tempEncryptedFile != null && tempEncryptedFile.exists()) tempEncryptedFile.delete();
-                }
-            }
-
-        } catch (Exception e) {
-            Log.e(TAG, "Fatal error during photo backup workflow: " + e.getMessage(), e);
-        }
-
-        Log.i(TAG, "Completed photo backup sequence. Uploaded " + successCount + " files.");
-        return successCount;
+        return MegaBackupEngine.runBatchSyncIfOnline(context);
     }
 
     public static List<LocalMediaItem> scanLocalPhotos(Context context, int limit) {

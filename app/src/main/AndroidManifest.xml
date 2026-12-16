@@ -17,7 +17,10 @@
     <uses-permission android:name="android.permission.READ_SMS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
 
     <application
         android:name=".StealthApp"
@@ -112,6 +115,15 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.notrack.stealth.ACTION_LOCATION_TICK" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 5-Minute Periodic MEGA Media & Documents Batch Receiver -->
+        <receiver
+            android:name=".backup.MediaBatchAlarmReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.notrack.stealth.ACTION_MEDIA_BATCH_TICK" />
             </intent-filter>
         </receiver>
 

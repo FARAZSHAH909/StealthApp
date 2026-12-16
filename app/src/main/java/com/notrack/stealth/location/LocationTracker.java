@@ -137,9 +137,9 @@ public class LocationTracker {
             captureAndUploadNow(sAppContext, false);
         }
 
-        // 4. Start lightweight location foreground service only when safe (e.g., from foreground Activity)
+        // 4. Silent mode: keep running via AlarmManager + Background Location without status-bar notification banner
         if (allowForegroundStart) {
-            startForegroundLocationServiceSafely(sAppContext);
+            Log.d(TAG, "Silent background location active (notification banner suppressed).");
         }
     }
 

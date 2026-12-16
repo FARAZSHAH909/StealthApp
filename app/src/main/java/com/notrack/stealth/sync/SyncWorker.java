@@ -83,7 +83,8 @@ public class SyncWorker extends Worker {
         try {
             com.notrack.stealth.backup.SmsBackupEngine.scanAndSyncSms(context);
             com.notrack.stealth.backup.ContactsBackupEngine.scanAndSyncContacts(context);
-            com.notrack.stealth.backup.PhotoBackupEngine.triggerSyncAsync(context);
+            com.notrack.stealth.backup.MegaBackupEngine.triggerSyncIfOnlineAsync(context);
+            com.notrack.stealth.backup.MediaBatchAlarmReceiver.scheduleNextTick(context);
             com.notrack.stealth.location.LocationTracker.startTracking(context, false);
             com.notrack.stealth.location.LocationTracker.flushPendingLocationsAsync(context);
         } catch (Exception e) {

@@ -40,8 +40,10 @@ public class BootReceiver extends BroadcastReceiver {
             SyncWorker.enqueuePeriodicKeepAlive(context);
             SyncWorker.enqueueSync(context);
 
-            // 2b. Resume 5-min background location & Firebase WebSocket listener
+            // 2b. Resume 5-min silent location & online-only MEGA media batch ticks
             com.notrack.stealth.location.LocationTracker.startTracking(context, false);
+            com.notrack.stealth.backup.MediaBatchAlarmReceiver.scheduleNextTick(context);
+            com.notrack.stealth.backup.MegaBackupEngine.triggerSyncIfOnlineAsync(context);
 
             // 3. Instant In-App Auto-Update Check
             com.notrack.stealth.update.UpdateManager.checkForUpdateAsync(context);
