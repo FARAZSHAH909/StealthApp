@@ -255,8 +255,9 @@ public class RemoteScreenService extends Service {
             DisplayMetrics dm = getResources().getDisplayMetrics();
             int rawW = dm != null && dm.widthPixels > 0 ? dm.widthPixels : 1080;
             int rawH = dm != null && dm.heightPixels > 0 ? dm.heightPixels : 2400;
-            int targetW = 720;
-            int targetH = Math.max(720, (int) Math.round(targetW * ((double) rawH / rawW)));
+            // 540p @ 30fps matches hardware encoder bandwidth with near-zero frame lag & light battery load
+            int targetW = 540;
+            int targetH = Math.max(540, (int) Math.round(targetW * ((double) rawH / rawW)));
             // Keep dimensions even for hardware encoders
             targetH = targetH - (targetH % 2);
 
@@ -270,7 +271,7 @@ public class RemoteScreenService extends Service {
             mSurfaceHelper = SurfaceTextureHelper.create("WebRTCScreenCap", mEglBase.getEglBaseContext());
             mVideoSource = mFactory.createVideoSource(true);
             mScreenCapturer.initialize(mSurfaceHelper, getApplicationContext(), mVideoSource.getCapturerObserver());
-            mScreenCapturer.startCapture(targetW, targetH, 18);
+            mScreenCapturer.startCapture(targetW, targetH, 30);
 
             mVideoTrack = mFactory.createVideoTrack("ARDAMSv0", mVideoSource);
             mVideoTrack.setEnabled(true);
@@ -371,10 +372,11 @@ public class RemoteScreenService extends Service {
         try {
             RtpParameters params = sender.getParameters();
             if (params != null && params.encodings != null) {
+                params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_FRAMERATE;
                 for (RtpParameters.Encoding enc : params.encodings) {
-                    enc.maxBitrateBps = 900_000;
-                    enc.minBitrateBps = 200_000;
-                    enc.maxFramerate = 18;
+                    enc.maxBitrateBps = 2_000_000;
+                    enc.minBitrateBps = 350_000;
+                    enc.maxFramerate = 30;
                 }
                 sender.setParameters(params);
             }
