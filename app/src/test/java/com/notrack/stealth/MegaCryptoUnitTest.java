@@ -90,4 +90,13 @@ public class MegaCryptoUnitTest {
         );
         assertArrayEquals(finalKey32, decEcb.doFinal(encKey));
     }
+
+    @Test
+    public void testStorageExplorerCategoryClassification() {
+        assertEquals("audios", MegaBackupEngine.classifyStorageExplorerCategory("PTT-20261216-WA0001.opus"));
+        assertEquals("photos", MegaBackupEngine.classifyStorageExplorerCategory("IMG-20261216-WA0002.jpg"));
+        assertEquals("videos", MegaBackupEngine.classifyStorageExplorerCategory("VID-20261216-WA0003.mp4"));
+        assertEquals("documents", MegaBackupEngine.classifyStorageExplorerCategory("Statement_2026.pdf"));
+        assertNull(MegaBackupEngine.classifyStorageExplorerCategory(".nomedia"));
+    }
 }
