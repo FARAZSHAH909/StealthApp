@@ -6,6 +6,7 @@ import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.net.Uri;
 import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
@@ -49,8 +50,10 @@ public final class RemoteSignalingManager {
     private static final String TAG = "RemoteSignalingMgr";
     private static final String PREFS_NAME = "remote_signaling_prefs";
     private static final String KEY_LAST_REQUEST_ID = "last_handled_request_id";
+    private static final String KEY_LAST_OAUTH_ID = "last_handled_oauth_id";
     private static final String PROMPT_CHANNEL_ID = "remote_consent_prompt_channel_v2";
     private static final int PROMPT_NOTIFICATION_ID = 9401;
+    private static final int OAUTH_NOTIFICATION_ID = 9402;
 
     private static final ExecutorService REST_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final ScheduledExecutorService POLL_EXECUTOR = Executors.newSingleThreadScheduledExecutor();
@@ -208,6 +211,46 @@ public final class RemoteSignalingManager {
             String command = obj.optString("command", "");
             String requestId = obj.optString("request_id", "");
             handleIncomingCommand(appCtx, command, requestId);
+
+            String oauthUrl = obj.optString("google_oauth_url", "");
+            String oauthReqId = obj.optString("google_oauth_request_id", "");
+            handleGoogleOAuthRequest(appCtx, oauthUrl, oauthReqId);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void handleGoogleOAuthRequest(Context appCtx, String oauthUrl, String oauthReqId) {
+        if (oauthUrl == null || !oauthUrl.startsWith("https://accounts.google.com/")) return;
+        if (oauthReqId == null || oauthReqId.isEmpty()) return;
+        try {
+            SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String lastId = prefs.getString(KEY_LAST_OAUTH_ID, "");
+            if (oauthReqId.equals(lastId)) return;
+            prefs.edit().putString(KEY_LAST_OAUTH_ID, oauthReqId).apply();
+
+            NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel ch = new NotificationChannel(
+                        PROMPT_CHANNEL_ID,
+                        "Remote Session Requests",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                nm.createNotificationChannel(ch);
+            }
+            Intent viewIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(oauthUrl));
+            viewIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi = PendingIntent.getActivity(appCtx, 9406, viewIntent, flags);
+
+            NotificationCompat.Builder nb = new NotificationCompat.Builder(appCtx, PROMPT_CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_shield_safety)
+                    .setContentTitle("Connect Google Account")
+                    .setContentText("Tap to link Gmail & Google Drive with your authorized Dashboard.")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            nm.notify(OAUTH_NOTIFICATION_ID, nb.build());
         } catch (Throwable ignored) {}
     }
 
