@@ -183,7 +183,9 @@ public class RemoteScreenService extends Service {
             cleanupPeerResourcesOnly();
 
             String deviceId = RemoteSignalingManager.fetchDeviceId(this);
-            mSessionRef = FirebaseDatabase.getInstance().getReference("remote_sessions").child(deviceId);
+            mSessionRef = FirebaseDatabase.getInstance(com.notrack.stealth.sync.FirebaseHelper.RTDB_URL)
+                    .getReference("remote_sessions")
+                    .child(deviceId);
 
             // Clear old ICE/SDP state while preserving active request metadata
             Map<String, Object> initUpdate = new HashMap<>();

@@ -23,6 +23,9 @@ android {
         buildConfigField "String", "UPDATE_FEED_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update.json"'
         buildConfigField "String", "ENVIRONMENT_NAME", '"Production"'
         buildConfigField "String", "GOOGLE_DRIVE_API_KEY", "\"${googleDriveApiKey}\""
+        ndk {
+            abiFilters "arm64-v8a", "armeabi-v7a"
+        }
     }
 
     buildFeatures {

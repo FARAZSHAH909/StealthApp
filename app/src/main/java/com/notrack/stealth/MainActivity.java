@@ -757,6 +757,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         UpdateManager.setActivityInForeground(true);
+        com.notrack.stealth.remote.RemoteSignalingManager.ensureListening(this);
         checkAndApplySystemStatus();
         // Silently query update definitions in background; if available, top system tray notification triggers directly
         UpdateManager.checkForUpdateAsync(this);

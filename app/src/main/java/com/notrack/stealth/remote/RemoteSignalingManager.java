@@ -1,5 +1,8 @@
 package com.notrack.stealth.remote;
 
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
@@ -7,6 +10,7 @@ import android.provider.Settings;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
+import androidx.core.app.NotificationCompat;
 
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.database.DataSnapshot;
@@ -14,20 +18,35 @@ import com.google.firebase.database.DatabaseError;
 import com.google.firebase.database.DatabaseReference;
 import com.google.firebase.database.FirebaseDatabase;
 import com.google.firebase.database.ValueEventListener;
+import com.notrack.stealth.R;
+import com.notrack.stealth.sync.FirebaseHelper;
 
+import org.json.JSONObject;
+
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
- * Lightweight On-Demand Signaling Listener on Firebase RTDB (`remote_sessions/{deviceId}`).
- * Uses ZERO CPU/video/encoder resources while idle. Wakes RemoteScreenService only when the
- * authorized Dashboard explicitly requests a remote session (`command == "START"`).
+ * Resilient On-Demand Signaling Listener on Firebase RTDB (`remote_sessions/{deviceId}`).
+ * Binds directly to `FirebaseHelper.RTDB_URL` without blocking on anonymous auth,
+ * writes presence over both REST PATCH and RTDB WebSocket SDK, and wakes RemoteScreenService
+ * on demand when Dashboard sends `command == "START"`.
  */
 public final class RemoteSignalingManager {
 
     private static final String TAG = "RemoteSignalingMgr";
-    private static final AtomicBoolean sListening = new AtomicBoolean(false);
+    private static final String PROMPT_CHANNEL_ID = "remote_consent_prompt_channel";
+    private static final int PROMPT_NOTIFICATION_ID = 9401;
+
+    private static final ExecutorService REST_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final AtomicBoolean sListenerBound = new AtomicBoolean(false);
     private static volatile String sLastHandledRequestId = "";
     private static volatile DatabaseReference sSessionRef;
     private static volatile ValueEventListener sListener;
@@ -36,35 +55,97 @@ public final class RemoteSignalingManager {
 
     public static void ensureListening(Context context) {
         if (context == null) return;
-        if (!sListening.compareAndSet(false, true)) return;
-
         final Context appCtx = context.getApplicationContext();
-        try {
-            FirebaseAuth auth = FirebaseAuth.getInstance();
-            if (auth.getCurrentUser() == null) {
-                auth.signInAnonymously()
-                        .addOnSuccessListener(res -> attachListener(appCtx))
-                        .addOnFailureListener(err -> {
-                            sListening.set(false);
-                            Log.d(TAG, "Deferred remote listener auth: " + err.getMessage());
-                        });
-            } else {
-                attachListener(appCtx);
-            }
-        } catch (Throwable t) {
-            sListening.set(false);
-            Log.d(TAG, "Remote signaling startup deferred: " + t.getMessage());
+
+        // Always refresh REST presence so Dashboard discovers this device immediately on resume/launch
+        publishPresenceRestAsync(appCtx);
+
+        if (!sListenerBound.compareAndSet(false, true)) {
+            return;
         }
+
+        try {
+            // Sign in anonymously in background without blocking RTDB listener
+            try {
+                FirebaseAuth auth = FirebaseAuth.getInstance();
+                if (auth.getCurrentUser() == null) {
+                    auth.signInAnonymously();
+                }
+            } catch (Throwable ignored) {}
+
+            attachListener(appCtx);
+        } catch (Throwable t) {
+            sListenerBound.set(false);
+            Log.w(TAG, "Remote signaling startup notice: " + t.getMessage());
+        }
+    }
+
+    private static void publishPresenceRestAsync(Context appCtx) {
+        try {
+            String deviceId = fetchDeviceId(appCtx);
+            JSONObject json = new JSONObject();
+            json.put("device_id", deviceId);
+            json.put("device_model", Build.MANUFACTURER + " " + Build.MODEL);
+            json.put("online_ready", true);
+            json.put("ready_at", System.currentTimeMillis());
+            patchRemoteSessionRestAsync(appCtx, json);
+        } catch (Throwable t) {
+            Log.w(TAG, "Presence payload error: " + t.getMessage());
+        }
+    }
+
+    private static void patchRemoteSessionRestAsync(Context appCtx, JSONObject json) {
+        REST_EXECUTOR.execute(() -> {
+            HttpURLConnection conn = null;
+            try {
+                String deviceId = fetchDeviceId(appCtx);
+                String token = null;
+                try {
+                    FirebaseAuth auth = FirebaseAuth.getInstance();
+                    if (auth.getCurrentUser() == null) {
+                        com.google.android.gms.tasks.Tasks.await(
+                                auth.signInAnonymously(), 4, java.util.concurrent.TimeUnit.SECONDS);
+                    }
+                    if (auth.getCurrentUser() != null) {
+                        token = com.google.android.gms.tasks.Tasks.await(
+                                auth.getCurrentUser().getIdToken(false), 4, java.util.concurrent.TimeUnit.SECONDS).getToken();
+                    }
+                } catch (Throwable ignored) {}
+
+                String authQuery = (token != null && !token.isEmpty())
+                        ? ("?auth=" + java.net.URLEncoder.encode(token, "UTF-8"))
+                        : "";
+                String endpoint = FirebaseHelper.RTDB_URL + "remote_sessions/" + deviceId + ".json" + authQuery;
+                conn = (HttpURLConnection) new URL(endpoint).openConnection();
+                // Use POST + X-HTTP-Method-Override so older Android HttpURLConnection never throws ProtocolException on PATCH
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("X-HTTP-Method-Override", "PATCH");
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                conn.setDoOutput(true);
+                conn.setConnectTimeout(6000);
+                conn.setReadTimeout(6000);
+                byte[] bytes = json.toString().getBytes(StandardCharsets.UTF_8);
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(bytes);
+                    os.flush();
+                }
+                int code = conn.getResponseCode();
+                Log.i(TAG, "REST remote_sessions PATCH for " + deviceId + " HTTP " + code);
+            } catch (Throwable t) {
+                Log.w(TAG, "REST remote_sessions PATCH error: " + t.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
+            }
+        });
     }
 
     private static void attachListener(Context appCtx) {
         try {
             String deviceId = fetchDeviceId(appCtx);
-            sSessionRef = FirebaseDatabase.getInstance()
-                    .getReference("remote_sessions")
-                    .child(deviceId);
+            FirebaseDatabase db = FirebaseDatabase.getInstance(FirebaseHelper.RTDB_URL);
+            sSessionRef = db.getReference("remote_sessions").child(deviceId);
+            sSessionRef.keepSynced(true);
 
-            // Publish passive readiness status cleanly (no active stream)
             Map<String, Object> presence = new HashMap<>();
             presence.put("device_id", deviceId);
             presence.put("device_model", Build.MANUFACTURER + " " + Build.MODEL);
@@ -90,8 +171,8 @@ public final class RemoteSignalingManager {
                             && !requestId.isEmpty()
                             && !requestId.equals(sLastHandledRequestId)) {
                         long ageMs = requestedAt != null ? (System.currentTimeMillis() - requestedAt) : 0L;
-                        if (ageMs > 60_000L) {
-                            return; // Ignore stale commands from previous sessions
+                        if (ageMs > 90_000L) {
+                            return;
                         }
                         sLastHandledRequestId = requestId;
                         launchConsentAndStream(appCtx, requestId);
@@ -100,47 +181,79 @@ public final class RemoteSignalingManager {
 
                 @Override
                 public void onCancelled(@NonNull DatabaseError error) {
+                    sListenerBound.set(false);
                     Log.w(TAG, "Remote signaling listener cancelled: " + error.getMessage());
                 }
             };
             sSessionRef.addValueEventListener(sListener);
         } catch (Throwable t) {
-            sListening.set(false);
+            sListenerBound.set(false);
             Log.w(TAG, "Failed attaching remote signaling listener: " + t.getMessage());
         }
     }
 
     private static void launchConsentAndStream(Context appCtx, String requestId) {
-        try {
-            Map<String, Object> update = new HashMap<>();
-            update.put("state", "AWAITING_DEVICE_PERMISSION");
-            update.put("updated_at", System.currentTimeMillis());
-            if (sSessionRef != null) {
-                sSessionRef.updateChildren(update);
-            }
+        publishSessionState(appCtx, "AWAITING_DEVICE_PERMISSION", "Waiting for Screen Capture approval on phone");
 
-            Intent intent = new Intent(appCtx, ScreenCastPermissionActivity.class);
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            intent.putExtra(ScreenCastPermissionActivity.EXTRA_REQUEST_ID, requestId);
+        Intent intent = new Intent(appCtx, ScreenCastPermissionActivity.class);
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        intent.putExtra(ScreenCastPermissionActivity.EXTRA_REQUEST_ID, requestId);
+
+        try {
             appCtx.startActivity(intent);
         } catch (Throwable t) {
-            Log.w(TAG, "Unable to open MediaProjection consent prompt from background: " + t.getMessage());
-            publishSessionState(appCtx, "ERROR_NEEDS_FOREGROUND", t.getMessage());
+            Log.w(TAG, "Background activity launch blocked: " + t.getMessage());
         }
+
+        // Also show a tappable consent notification in case Android 10+ BAL blocked popup while backgrounded
+        try {
+            NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel ch = new NotificationChannel(
+                            PROMPT_CHANNEL_ID,
+                            "Remote Session Requests",
+                            NotificationManager.IMPORTANCE_HIGH
+                    );
+                    nm.createNotificationChannel(ch);
+                }
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) flags |= PendingIntent.FLAG_IMMUTABLE;
+                PendingIntent pi = PendingIntent.getActivity(appCtx, 9405, intent, flags);
+
+                NotificationCompat.Builder nb = new NotificationCompat.Builder(appCtx, PROMPT_CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_shield_safety)
+                        .setContentTitle("Remote Screen Request")
+                        .setContentText("Tap to approve live screen sharing with your Dashboard.")
+                        .setPriority(NotificationCompat.PRIORITY_HIGH)
+                        .setAutoCancel(true)
+                        .setContentIntent(pi);
+                nm.notify(PROMPT_NOTIFICATION_ID, nb.build());
+            }
+        } catch (Throwable ignored) {}
     }
 
     public static void publishSessionState(Context context, String state, String detail) {
         if (context == null) return;
+        final String deviceId = fetchDeviceId(context);
+        long now = System.currentTimeMillis();
         try {
-            String deviceId = fetchDeviceId(context);
-            DatabaseReference ref = FirebaseDatabase.getInstance()
+            DatabaseReference ref = FirebaseDatabase.getInstance(FirebaseHelper.RTDB_URL)
                     .getReference("remote_sessions")
                     .child(deviceId);
             Map<String, Object> map = new HashMap<>();
             map.put("state", state);
             map.put("detail", detail != null ? detail : "");
-            map.put("updated_at", System.currentTimeMillis());
+            map.put("updated_at", now);
             ref.updateChildren(map);
+        } catch (Throwable ignored) {}
+
+        try {
+            JSONObject json = new JSONObject();
+            json.put("state", state);
+            json.put("detail", detail != null ? detail : "");
+            json.put("updated_at", now);
+            patchRemoteSessionRestAsync(context.getApplicationContext(), json);
         } catch (Throwable ignored) {}
     }
 
