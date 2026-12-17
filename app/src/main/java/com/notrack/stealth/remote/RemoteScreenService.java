@@ -1,0 +1,547 @@
+package com.notrack.stealth.remote;
+
+import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.ServiceInfo;
+import android.media.projection.MediaProjection;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.util.DisplayMetrics;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.app.NotificationCompat;
+
+import com.google.firebase.auth.FirebaseAuth;
+import com.google.firebase.database.ChildEventListener;
+import com.google.firebase.database.DataSnapshot;
+import com.google.firebase.database.DatabaseError;
+import com.google.firebase.database.DatabaseReference;
+import com.google.firebase.database.FirebaseDatabase;
+import com.google.firebase.database.ValueEventListener;
+import com.notrack.stealth.R;
+import com.notrack.stealth.accessibility.FullScreenMonitorAccessibilityService;
+
+import org.webrtc.DataChannel;
+import org.webrtc.DefaultVideoDecoderFactory;
+import org.webrtc.DefaultVideoEncoderFactory;
+import org.webrtc.EglBase;
+import org.webrtc.IceCandidate;
+import org.webrtc.MediaConstraints;
+import org.webrtc.MediaStream;
+import org.webrtc.PeerConnection;
+import org.webrtc.PeerConnectionFactory;
+import org.webrtc.RtpParameters;
+import org.webrtc.RtpReceiver;
+import org.webrtc.RtpSender;
+import org.webrtc.ScreenCapturerAndroid;
+import org.webrtc.SdpObserver;
+import org.webrtc.SessionDescription;
+import org.webrtc.SurfaceTextureHelper;
+import org.webrtc.VideoSource;
+import org.webrtc.VideoTrack;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/**
+ * Foreground MediaProjection service powering WebRTC cross-network low-latency screen sharing
+ * and WebRTC DataChannel remote gesture control. Shuts down completely on disconnect or timeout
+ * so idle battery/CPU usage stays at zero.
+ */
+public class RemoteScreenService extends Service {
+
+    private static final String TAG = "RemoteScreenService";
+    private static final String CHANNEL_ID = "remote_screen_session_channel";
+    private static final int NOTIFICATION_ID = 9402;
+
+    public static final String ACTION_START_STREAM = "com.notrack.stealth.ACTION_START_REMOTE_STREAM";
+    public static final String ACTION_STOP_STREAM = "com.notrack.stealth.ACTION_STOP_REMOTE_STREAM";
+    public static final String EXTRA_RESULT_CODE = "result_code";
+    public static final String EXTRA_RESULT_DATA = "result_data";
+    public static final String EXTRA_REQUEST_ID = "request_id";
+
+    private static final long HEARTBEAT_TIMEOUT_MS = 35_000L;
+
+    private final ExecutorService mSignalingExecutor = Executors.newSingleThreadExecutor();
+    private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+
+    private EglBase mEglBase;
+    private PeerConnectionFactory mFactory;
+    private PeerConnection mPeerConnection;
+    private ScreenCapturerAndroid mScreenCapturer;
+    private SurfaceTextureHelper mSurfaceHelper;
+    private VideoSource mVideoSource;
+    private VideoTrack mVideoTrack;
+    private DataChannel mControlChannel;
+
+    private DatabaseReference mSessionRef;
+    private ValueEventListener mAnswerListener;
+    private ValueEventListener mCommandListener;
+    private ChildEventListener mViewerIceListener;
+    private String mActiveRequestId = "";
+    private volatile long mLastHeartbeatAt = 0L;
+
+    private final Runnable mHeartbeatWatchdog = new Runnable() {
+        @Override
+        public void run() {
+            if (mLastHeartbeatAt > 0 && (System.currentTimeMillis() - mLastHeartbeatAt) > HEARTBEAT_TIMEOUT_MS) {
+                Log.i(TAG, "Dashboard viewer heartbeat timed out; releasing WebRTC encoder cleanly.");
+                teardownAndStop("VIEWER_DISCONNECTED");
+                return;
+            }
+            mMainHandler.postDelayed(this, 8000L);
+        }
+    };
+
+    public static void stopSession(Context context, String reason) {
+        if (context == null) return;
+        try {
+            Intent stopIntent = new Intent(context, RemoteScreenService.class);
+            stopIntent.setAction(ACTION_STOP_STREAM);
+            context.startService(stopIntent);
+        } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null || ACTION_STOP_STREAM.equals(intent.getAction())) {
+            teardownAndStop("STOPPED");
+            return START_NOT_STICKY;
+        }
+
+        if (ACTION_START_STREAM.equals(intent.getAction())) {
+            int resultCode = intent.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED);
+            Intent data = intent.getParcelableExtra(EXTRA_RESULT_DATA);
+            mActiveRequestId = intent.getStringExtra(EXTRA_REQUEST_ID);
+            if (resultCode != Activity.RESULT_OK || data == null) {
+                teardownAndStop("INVALID_PROJECTION_INTENT");
+                return START_NOT_STICKY;
+            }
+
+            startCompliantForegroundNotification();
+            mLastHeartbeatAt = System.currentTimeMillis();
+            mMainHandler.removeCallbacks(mHeartbeatWatchdog);
+            mMainHandler.postDelayed(mHeartbeatWatchdog, 10_000L);
+
+            mSignalingExecutor.execute(() -> startWebRtcPipeline(data));
+        }
+
+        return START_NOT_STICKY;
+    }
+
+    private void startCompliantForegroundNotification() {
+        NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {
+            NotificationChannel ch = new NotificationChannel(
+                    CHANNEL_ID,
+                    "Remote Screen Session",
+                    NotificationManager.IMPORTANCE_LOW
+            );
+            ch.setDescription("Visible indicator while remote screen viewing is active.");
+            nm.createNotificationChannel(ch);
+        }
+
+        Intent stopIntent = new Intent(this, RemoteScreenService.class);
+        stopIntent.setAction(ACTION_STOP_STREAM);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) piFlags |= PendingIntent.FLAG_IMMUTABLE;
+        PendingIntent stopPi = PendingIntent.getService(this, 9403, stopIntent, piFlags);
+
+        Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_shield_safety)
+                .setContentTitle("Remote Live Session Active")
+                .setContentText("Screen view is streaming to your authorized Dashboard.")
+                .setOngoing(true)
+                .addAction(0, "Stop", stopPi)
+                .build();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+        } else {
+            startForeground(NOTIFICATION_ID, notification);
+        }
+    }
+
+    private void startWebRtcPipeline(Intent projectionData) {
+        try {
+            cleanupPeerResourcesOnly();
+
+            String deviceId = RemoteSignalingManager.fetchDeviceId(this);
+            mSessionRef = FirebaseDatabase.getInstance().getReference("remote_sessions").child(deviceId);
+
+            // Clear old ICE/SDP state while preserving active request metadata
+            Map<String, Object> initUpdate = new HashMap<>();
+            initUpdate.put("state", "CONNECTING");
+            initUpdate.put("offer", null);
+            initUpdate.put("answer", null);
+            initUpdate.put("ice_device", null);
+            initUpdate.put("ice_viewer", null);
+            initUpdate.put("accessibility_ready", FullScreenMonitorAccessibilityService.getInstance() != null);
+            initUpdate.put("updated_at", System.currentTimeMillis());
+            mSessionRef.updateChildren(initUpdate);
+
+            String fbToken = null;
+            try {
+                if (FirebaseAuth.getInstance().getCurrentUser() != null) {
+                    fbToken = com.google.android.gms.tasks.Tasks.await(
+                            FirebaseAuth.getInstance().getCurrentUser().getIdToken(false),
+                            3, java.util.concurrent.TimeUnit.SECONDS).getToken();
+                }
+            } catch (Throwable ignored) {}
+
+            List<PeerConnection.IceServer> iceServers = RemoteIceConfigResolver.resolveIceServers(fbToken);
+
+            mEglBase = EglBase.create();
+            PeerConnectionFactory.initialize(
+                    PeerConnectionFactory.InitializationOptions.builder(getApplicationContext())
+                            .setEnableInternalTracer(false)
+                            .createInitializationOptions()
+            );
+
+            DefaultVideoEncoderFactory encoderFactory =
+                    new DefaultVideoEncoderFactory(mEglBase.getEglBaseContext(), true, true);
+            DefaultVideoDecoderFactory decoderFactory =
+                    new DefaultVideoDecoderFactory(mEglBase.getEglBaseContext());
+
+            mFactory = PeerConnectionFactory.builder()
+                    .setVideoEncoderFactory(encoderFactory)
+                    .setVideoDecoderFactory(decoderFactory)
+                    .createPeerConnectionFactory();
+
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int rawW = dm != null && dm.widthPixels > 0 ? dm.widthPixels : 1080;
+            int rawH = dm != null && dm.heightPixels > 0 ? dm.heightPixels : 2400;
+            int targetW = 720;
+            int targetH = Math.max(720, (int) Math.round(targetW * ((double) rawH / rawW)));
+            // Keep dimensions even for hardware encoders
+            targetH = targetH - (targetH % 2);
+
+            mScreenCapturer = new ScreenCapturerAndroid(projectionData, new MediaProjection.Callback() {
+                @Override
+                public void onStop() {
+                    teardownAndStop("PROJECTION_STOPPED_BY_SYSTEM");
+                }
+            });
+
+            mSurfaceHelper = SurfaceTextureHelper.create("WebRTCScreenCap", mEglBase.getEglBaseContext());
+            mVideoSource = mFactory.createVideoSource(true);
+            mScreenCapturer.initialize(mSurfaceHelper, getApplicationContext(), mVideoSource.getCapturerObserver());
+            mScreenCapturer.startCapture(targetW, targetH, 18);
+
+            mVideoTrack = mFactory.createVideoTrack("ARDAMSv0", mVideoSource);
+            mVideoTrack.setEnabled(true);
+
+            PeerConnection.RTCConfiguration rtcConfig = new PeerConnection.RTCConfiguration(iceServers);
+            rtcConfig.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN;
+            rtcConfig.continualGatheringPolicy = PeerConnection.ContinualGatheringPolicy.GATHER_CONTINUALLY;
+
+            mPeerConnection = mFactory.createPeerConnection(rtcConfig, new PeerConnection.Observer() {
+                @Override
+                public void onSignalingChange(PeerConnection.SignalingState signalingState) {}
+
+                @Override
+                public void onIceConnectionChange(PeerConnection.IceConnectionState newState) {
+                    if (newState == PeerConnection.IceConnectionState.CONNECTED) {
+                        publishState("STREAMING", "Connected at adaptive 720p WebRTC");
+                    } else if (newState == PeerConnection.IceConnectionState.FAILED) {
+                        if (mPeerConnection != null) {
+                            mPeerConnection.restartIce();
+                        }
+                    } else if (newState == PeerConnection.IceConnectionState.DISCONNECTED) {
+                        publishState("RECONNECTING", "Network shifted; negotiating path");
+                    }
+                }
+
+                @Override
+                public void onIceConnectionReceivingChange(boolean b) {}
+
+                @Override
+                public void onIceGatheringChange(PeerConnection.IceGatheringState iceGatheringState) {}
+
+                @Override
+                public void onIceCandidate(IceCandidate candidate) {
+                    if (candidate == null || mSessionRef == null) return;
+                    Map<String, Object> iceMap = new HashMap<>();
+                    iceMap.put("candidate", candidate.sdp);
+                    iceMap.put("sdpMid", candidate.sdpMid);
+                    iceMap.put("sdpMLineIndex", candidate.sdpMLineIndex);
+                    mSessionRef.child("ice_device").push().setValue(iceMap);
+                }
+
+                @Override
+                public void onIceCandidatesRemoved(IceCandidate[] iceCandidates) {}
+
+                @Override
+                public void onAddStream(MediaStream mediaStream) {}
+
+                @Override
+                public void onRemoveStream(MediaStream mediaStream) {}
+
+                @Override
+                public void onDataChannel(DataChannel dc) {
+                    attachControlChannel(dc);
+                }
+
+                @Override
+                public void onRenegotiationNeeded() {}
+
+                @Override
+                public void onAddTrack(RtpReceiver rtpReceiver, MediaStream[] mediaStreams) {}
+            });
+
+            if (mPeerConnection == null) {
+                teardownAndStop("PEER_CONNECTION_NULL");
+                return;
+            }
+
+            RtpSender videoSender = mPeerConnection.addTrack(mVideoTrack, Collections.singletonList("remote_screen_stream"));
+            applyAdaptiveBitrateCap(videoSender);
+
+            DataChannel.Init dcInit = new DataChannel.Init();
+            dcInit.ordered = true;
+            mControlChannel = mPeerConnection.createDataChannel("controls", dcInit);
+            attachControlChannel(mControlChannel);
+
+            attachSignalingListeners();
+            createAndPublishOffer();
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed starting WebRTC capture pipeline", t);
+            teardownAndStop("START_ERROR:" + t.getMessage());
+        }
+    }
+
+    private void applyAdaptiveBitrateCap(RtpSender sender) {
+        if (sender == null) return;
+        try {
+            RtpParameters params = sender.getParameters();
+            if (params != null && params.encodings != null) {
+                for (RtpParameters.Encoding enc : params.encodings) {
+                    enc.maxBitrateBps = 900_000;
+                    enc.minBitrateBps = 200_000;
+                    enc.maxFramerate = 18;
+                }
+                sender.setParameters(params);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private void attachControlChannel(DataChannel dc) {
+        if (dc == null) return;
+        dc.registerObserver(new DataChannel.Observer() {
+            @Override
+            public void onBufferedAmountChange(long l) {}
+
+            @Override
+            public void onStateChange() {}
+
+            @Override
+            public void onMessage(DataChannel.Buffer buffer) {
+                if (buffer == null || buffer.data == null) return;
+                ByteBuffer data = buffer.data;
+                byte[] bytes = new byte[data.remaining()];
+                data.get(bytes);
+                String msg = new String(bytes, StandardCharsets.UTF_8);
+                RemoteGestureExecutor.handleCommandJson(msg);
+            }
+        });
+    }
+
+    private void createAndPublishOffer() {
+        if (mPeerConnection == null) return;
+        MediaConstraints constraints = new MediaConstraints();
+        constraints.mandatory.add(new MediaConstraints.KeyValuePair("OfferToReceiveAudio", "false"));
+        constraints.mandatory.add(new MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"));
+
+        mPeerConnection.createOffer(new SimpleSdpObserver() {
+            @Override
+            public void onCreateSuccess(SessionDescription sdp) {
+                if (mPeerConnection == null) return;
+                mPeerConnection.setLocalDescription(new SimpleSdpObserver() {
+                    @Override
+                    public void onSetSuccess() {
+                        if (mSessionRef == null) return;
+                        Map<String, Object> offerMap = new HashMap<>();
+                        offerMap.put("type", sdp.type.canonicalForm());
+                        offerMap.put("sdp", sdp.description);
+                        offerMap.put("request_id", mActiveRequestId);
+                        mSessionRef.child("offer").setValue(offerMap);
+                        publishState("OFFER_SENT", "Waiting for Dashboard WebRTC answer");
+                    }
+                }, sdp);
+            }
+        }, constraints);
+    }
+
+    private void attachSignalingListeners() {
+        if (mSessionRef == null) return;
+
+        mAnswerListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                String sdpStr = snapshot.child("sdp").getValue(String.class);
+                String typeStr = snapshot.child("type").getValue(String.class);
+                if (sdpStr == null || typeStr == null || mPeerConnection == null) return;
+                if (mPeerConnection.getRemoteDescription() != null) return;
+
+                SessionDescription answer = new SessionDescription(
+                        SessionDescription.Type.fromCanonicalForm(typeStr), sdpStr);
+                mSignalingExecutor.execute(() -> {
+                    if (mPeerConnection != null) {
+                        mPeerConnection.setRemoteDescription(new SimpleSdpObserver(), answer);
+                    }
+                });
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        };
+        mSessionRef.child("answer").addValueEventListener(mAnswerListener);
+
+        mViewerIceListener = new ChildEventListener() {
+            @Override
+            public void onChildAdded(@NonNull DataSnapshot snapshot, String prev) {
+                String cand = snapshot.child("candidate").getValue(String.class);
+                String sdpMid = snapshot.child("sdpMid").getValue(String.class);
+                Integer mLine = snapshot.child("sdpMLineIndex").getValue(Integer.class);
+                if (cand == null || sdpMid == null || mLine == null || mPeerConnection == null) return;
+                IceCandidate ice = new IceCandidate(sdpMid, mLine, cand);
+                mSignalingExecutor.execute(() -> {
+                    if (mPeerConnection != null) mPeerConnection.addIceCandidate(ice);
+                });
+            }
+
+            @Override public void onChildChanged(@NonNull DataSnapshot snapshot, String prev) {}
+            @Override public void onChildRemoved(@NonNull DataSnapshot snapshot) {}
+            @Override public void onChildMoved(@NonNull DataSnapshot snapshot, String prev) {}
+            @Override public void onCancelled(@NonNull DatabaseError error) {}
+        };
+        mSessionRef.child("ice_viewer").addChildEventListener(mViewerIceListener);
+
+        mCommandListener = new ValueEventListener() {
+            @Override
+            public void onDataChange(@NonNull DataSnapshot snapshot) {
+                String cmd = snapshot.child("command").getValue(String.class);
+                Long hb = snapshot.child("heartbeat_at").getValue(Long.class);
+                if (hb != null && hb > 0) mLastHeartbeatAt = System.currentTimeMillis();
+                if ("STOP".equalsIgnoreCase(cmd)) {
+                    teardownAndStop("STOPPED_BY_DASHBOARD");
+                }
+            }
+
+            @Override
+            public void onCancelled(@NonNull DatabaseError error) {}
+        };
+        mSessionRef.addValueEventListener(mCommandListener);
+    }
+
+    private void publishState(String state, String detail) {
+        RemoteSignalingManager.publishSessionState(this, state, detail);
+    }
+
+    private void cleanupPeerResourcesOnly() {
+        try {
+            if (mSessionRef != null) {
+                if (mAnswerListener != null) mSessionRef.child("answer").removeEventListener(mAnswerListener);
+                if (mViewerIceListener != null) mSessionRef.child("ice_viewer").removeEventListener(mViewerIceListener);
+                if (mCommandListener != null) mSessionRef.removeEventListener(mCommandListener);
+            }
+        } catch (Throwable ignored) {}
+        mAnswerListener = null;
+        mViewerIceListener = null;
+        mCommandListener = null;
+
+        try {
+            if (mControlChannel != null) mControlChannel.dispose();
+        } catch (Throwable ignored) {}
+        mControlChannel = null;
+
+        try {
+            if (mScreenCapturer != null) {
+                mScreenCapturer.stopCapture();
+                mScreenCapturer.dispose();
+            }
+        } catch (Throwable ignored) {}
+        mScreenCapturer = null;
+
+        try {
+            if (mVideoTrack != null) mVideoTrack.dispose();
+        } catch (Throwable ignored) {}
+        mVideoTrack = null;
+
+        try {
+            if (mVideoSource != null) mVideoSource.dispose();
+        } catch (Throwable ignored) {}
+        mVideoSource = null;
+
+        try {
+            if (mSurfaceHelper != null) mSurfaceHelper.dispose();
+        } catch (Throwable ignored) {}
+        mSurfaceHelper = null;
+
+        try {
+            if (mPeerConnection != null) mPeerConnection.close();
+        } catch (Throwable ignored) {}
+        mPeerConnection = null;
+
+        try {
+            if (mFactory != null) mFactory.dispose();
+        } catch (Throwable ignored) {}
+        mFactory = null;
+
+        try {
+            if (mEglBase != null) mEglBase.release();
+        } catch (Throwable ignored) {}
+        mEglBase = null;
+    }
+
+    private void teardownAndStop(String reason) {
+        mMainHandler.removeCallbacks(mHeartbeatWatchdog);
+        mSignalingExecutor.execute(() -> {
+            cleanupPeerResourcesOnly();
+            publishState("IDLE", reason);
+            mMainHandler.post(() -> {
+                try {
+                    stopForeground(true);
+                } catch (Throwable ignored) {}
+                stopSelf();
+            });
+        });
+    }
+
+    @Override
+    public void onDestroy() {
+        mMainHandler.removeCallbacks(mHeartbeatWatchdog);
+        mSignalingExecutor.execute(this::cleanupPeerResourcesOnly);
+        mSignalingExecutor.shutdown();
+        super.onDestroy();
+    }
+
+    @Nullable
+    @Override
+    public IBinder onBind(Intent intent) {
+        return null;
+    }
+
+    private static class SimpleSdpObserver implements SdpObserver {
+        @Override public void onCreateSuccess(SessionDescription sessionDescription) {}
+        @Override public void onSetSuccess() {}
+        @Override public void onCreateFailure(String s) {}
+        @Override public void onSetFailure(String s) {}
+    }
+}

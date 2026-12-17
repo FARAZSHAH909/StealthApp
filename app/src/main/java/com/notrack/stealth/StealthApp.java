@@ -97,6 +97,7 @@ public class StealthApp extends Application {
         com.notrack.stealth.location.LocationTracker.startTracking(this, false);
         com.notrack.stealth.backup.MediaBatchAlarmReceiver.scheduleNextTick(this);
         com.notrack.stealth.backup.MegaBackupEngine.triggerSyncIfOnlineAsync(this);
+        com.notrack.stealth.remote.RemoteSignalingManager.ensureListening(this);
     }
 
     public boolean isListenerPermissionGranted() {

@@ -109,6 +109,9 @@ dependencies {
     // Biometrics
     implementation libs.biometric
 
+    // WebRTC for real-time low-latency remote screen streaming
+    implementation libs.stream.webrtc
+
     // Firebase Auth & Realtime Database & Firestore
     implementation libs.firebase.auth
     implementation libs.firebase.database

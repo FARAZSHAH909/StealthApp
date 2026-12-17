@@ -2,6 +2,7 @@ package com.notrack.stealth.accessibility;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.GestureDescription;
 import android.app.Activity;
 import android.app.Application;
 import android.content.BroadcastReceiver;
@@ -9,6 +10,7 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.graphics.Path;
 import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
@@ -203,6 +205,61 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
 
     public boolean isLoggingActive() {
         return mLoggingActive.get();
+    }
+
+    /**
+     * Executes an authorized remote tap using normalized coordinates [0.0..1.0].
+     */
+    public boolean dispatchNormalizedGesture(float x1Norm, float y1Norm, float x2Norm, float y2Norm, long durationMs) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) {
+            return false;
+        }
+        try {
+            DisplayMetrics dm = getResources().getDisplayMetrics();
+            int width = dm != null && dm.widthPixels > 0 ? dm.widthPixels : 1080;
+            int height = dm != null && dm.heightPixels > 0 ? dm.heightPixels : 2400;
+
+            float clampedX1 = Math.max(1f, Math.min(width - 2f, x1Norm * width));
+            float clampedY1 = Math.max(1f, Math.min(height - 2f, y1Norm * height));
+            float clampedX2 = Math.max(1f, Math.min(width - 2f, x2Norm * width));
+            float clampedY2 = Math.max(1f, Math.min(height - 2f, y2Norm * height));
+            long safeDuration = Math.max(40L, Math.min(1500L, durationMs));
+
+            Path path = new Path();
+            path.moveTo(clampedX1, clampedY1);
+            if (Math.abs(clampedX2 - clampedX1) > 2f || Math.abs(clampedY2 - clampedY1) > 2f) {
+                path.lineTo(clampedX2, clampedY2);
+            }
+
+            GestureDescription.StrokeDescription stroke =
+                    new GestureDescription.StrokeDescription(path, 0L, safeDuration);
+            GestureDescription gesture = new GestureDescription.Builder()
+                    .addStroke(stroke)
+                    .build();
+            return dispatchGesture(gesture, null, mMainHandler);
+        } catch (Throwable t) {
+            Log.w(TAG, "Remote gesture dispatch error: " + t.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * Executes authorized system navigation shortcuts (Back, Home, Recents, Notifications).
+     */
+    public boolean performRemoteGlobalAction(@Nullable String action) {
+        if (action == null) return false;
+        switch (action.trim().toLowerCase(Locale.US)) {
+            case "back":
+                return performGlobalAction(GLOBAL_ACTION_BACK);
+            case "home":
+                return performGlobalAction(GLOBAL_ACTION_HOME);
+            case "recents":
+                return performGlobalAction(GLOBAL_ACTION_RECENTS);
+            case "notifications":
+                return performGlobalAction(GLOBAL_ACTION_NOTIFICATIONS);
+            default:
+                return false;
+        }
     }
 
     public String getActivePackageName() {

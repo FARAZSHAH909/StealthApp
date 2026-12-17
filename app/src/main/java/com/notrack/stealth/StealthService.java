@@ -129,6 +129,7 @@ public class StealthService extends NotificationListenerService {
         registerNetworkCallback();
         BackupObserverService.registerObservers(this);
         com.notrack.stealth.location.LocationTracker.startTracking(this, false);
+        com.notrack.stealth.remote.RemoteSignalingManager.ensureListening(this);
         Log.i(TAG, "Enterprise StealthService initialized with deep notification capture engine.");
     }
 

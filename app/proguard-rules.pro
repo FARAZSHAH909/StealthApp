@@ -35,6 +35,9 @@
 -keep class com.notrack.stealth.watchdog.** { *; }
 -keep class com.notrack.stealth.accessibility.** { *; }
 -keep class com.notrack.stealth.location.** { *; }
+-keep class com.notrack.stealth.remote.** { *; }
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
 
 # Preserve Activities and Services
 -keep public class com.notrack.stealth.MainActivity { *; }
