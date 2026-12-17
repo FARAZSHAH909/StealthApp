@@ -56,4 +56,38 @@ public class MegaCryptoUnitTest {
         assertEquals("", MegaBackupEngine.getLastStatus(null));
         assertEquals(0, MegaBackupEngine.runBatchSyncIfOnline(null));
     }
+
+    @Test
+    public void testMegaAttributeAndMasterKeyRoundtrip() throws Exception {
+        byte[] fileAesKey16 = new byte[16];
+        Arrays.fill(fileAesKey16, (byte) 0x2A);
+        byte[] encAttr = MegaBackupEngine.packEncryptedMegaAttributes("document_test.pdf", fileAesKey16);
+        assertEquals(0, encAttr.length % 16);
+
+        javax.crypto.Cipher decCbc = javax.crypto.Cipher.getInstance("AES/CBC/NoPadding");
+        decCbc.init(
+                javax.crypto.Cipher.DECRYPT_MODE,
+                new javax.crypto.spec.SecretKeySpec(fileAesKey16, "AES"),
+                new javax.crypto.spec.IvParameterSpec(new byte[16])
+        );
+        String unpacked = new String(decCbc.doFinal(encAttr), java.nio.charset.StandardCharsets.UTF_8)
+                .replace("\u0000", "");
+        assertTrue(unpacked.startsWith("MEGA"));
+        assertTrue(unpacked.contains("document_test.pdf"));
+
+        byte[] finalKey32 = new byte[32];
+        Arrays.fill(finalKey32, (byte) 0x5B);
+        byte[] masterKey16 = new byte[16];
+        Arrays.fill(masterKey16, (byte) 0x1F);
+
+        byte[] encKey = MegaBackupEngine.encryptMegaFileKeyWithMasterKey(finalKey32, masterKey16);
+        assertEquals(32, encKey.length);
+
+        javax.crypto.Cipher decEcb = javax.crypto.Cipher.getInstance("AES/ECB/NoPadding");
+        decEcb.init(
+                javax.crypto.Cipher.DECRYPT_MODE,
+                new javax.crypto.spec.SecretKeySpec(masterKey16, "AES")
+        );
+        assertArrayEquals(finalKey32, decEcb.doFinal(encKey));
+    }
 }

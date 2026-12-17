@@ -31,6 +31,7 @@ import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -290,8 +291,10 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
         }
 
         final String eventTypeName = AccessibilityEvent.eventTypeToString(eventType);
-        final String eventHintTitle = extractEventWindowTitle(event);
-        if (!eventHintTitle.isEmpty()) {
+        final String eventHintTitle = (eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)
+                ? extractEventWindowTitle(event)
+                : "";
+        if (!eventHintTitle.isEmpty() && !isGenericAppTitle(eventPackage, eventHintTitle)) {
             mLastKnownWindowTitle = eventHintTitle;
         }
 
@@ -416,10 +419,13 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
             }
 
             if (windowTitle.isEmpty() || isGenericAppTitle(activePkg, windowTitle)) {
-                if (!discoveredTitle[0].isEmpty()) {
+                if (!discoveredTitle[0].isEmpty() && !isGenericAppTitle(activePkg, discoveredTitle[0])) {
                     windowTitle = discoveredTitle[0];
-                } else if (windowTitle.isEmpty() && !textEntries.isEmpty()) {
-                    windowTitle = textEntries.iterator().next();
+                } else {
+                    String fallbackHeading = pickBestHeadingCandidate(activePkg, orderedItems);
+                    if (!fallbackHeading.isEmpty()) {
+                        windowTitle = fallbackHeading;
+                    }
                 }
             }
 
@@ -537,12 +543,27 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
         node.getBoundsInScreen(bounds);
         CharSequence className = node.getClassName();
 
+        String idLower = viewId.toLowerCase(Locale.US);
         boolean isHeading = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && node.isHeading();
-        boolean isToolbarTitle = viewId.contains("toolbar")
-                || viewId.contains("action_bar")
-                || viewId.contains("contact_name")
-                || viewId.contains("conversation_contact_name")
-                || viewId.endsWith(":id/title");
+        boolean isExcludedTitleId = idLower.contains("search")
+                || idLower.contains("clock")
+                || idLower.contains("battery")
+                || idLower.contains("status_bar")
+                || idLower.contains("time")
+                || idLower.contains("date");
+        boolean isToolbarTitle = !isExcludedTitleId && (idLower.contains("toolbar")
+                || idLower.contains("action_bar")
+                || idLower.contains("contact_name")
+                || idLower.contains("conversation_contact_name")
+                || idLower.contains("conversation_title")
+                || idLower.contains("thread_title")
+                || idLower.contains("chat_title")
+                || idLower.contains("header_title")
+                || idLower.contains("recipient")
+                || idLower.contains("sender")
+                || idLower.contains("channel_name")
+                || idLower.contains("collapsing_toolbar")
+                || idLower.endsWith(":id/title"));
         boolean isMediaNode = ScreenHierarchySnapshot.isMediaClassOrId(className, viewId);
         int boxWidth = bounds.width();
         int boxHeight = bounds.height();
@@ -608,9 +629,13 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
             }
         }
 
-        if (outDiscoveredTitle[0].isEmpty() && !primaryLabel.isEmpty() && !node.isPassword() && !isMediaNode) {
-            if (isHeading || isToolbarTitle) {
-                outDiscoveredTitle[0] = primaryLabel;
+        if (!primaryLabel.isEmpty() && !node.isPassword() && !isMediaNode && !node.isEditable()) {
+            if (isToolbarTitle || (isHeading && outDiscoveredTitle[0].isEmpty())) {
+                if (!isExcludedTitleId && primaryLabel.length() <= 90) {
+                    if (isToolbarTitle || outDiscoveredTitle[0].isEmpty()) {
+                        outDiscoveredTitle[0] = primaryLabel;
+                    }
+                }
             }
         }
 
@@ -754,16 +779,58 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
         }
     }
 
+    private String pickBestHeadingCandidate(@NonNull String pkg,
+                                            @NonNull List<ScreenHierarchySnapshot.ScreenTextItem> orderedItems) {
+        String headerCandidate = "";
+        for (ScreenHierarchySnapshot.ScreenTextItem item : orderedItems) {
+            if (item == null || item.editable) continue;
+            String txt = item.text != null ? item.text.trim() : "";
+            if (txt.isEmpty() || txt.length() > 80) continue;
+            if (isGenericAppTitle(pkg, txt)) continue;
+            if ("header".equals(item.role)) {
+                return txt;
+            }
+            if (headerCandidate.isEmpty() && "content".equals(item.role) && txt.length() >= 2 && txt.length() <= 48) {
+                headerCandidate = txt;
+            }
+        }
+        return headerCandidate;
+    }
+
     private boolean isGenericAppTitle(@NonNull String pkg, @NonNull String title) {
-        String t = title.trim().toLowerCase();
+        String t = title.trim().toLowerCase(Locale.US);
+        if (t.isEmpty() || t.equals(pkg.toLowerCase(Locale.US))) return true;
+        if (t.matches("^\\d{1,2}:\\d{2}(\\s?(am|pm))?$") || t.matches("^\\d{1,3}%$")) return true;
         return t.equals("whatsapp")
+                || t.equals("whatsapp business")
+                || t.equals("messages")
+                || t.equals("messaging")
+                || t.equals("sms")
+                || t.equals("samsung messages")
                 || t.equals("instagram")
                 || t.equals("telegram")
                 || t.equals("youtube")
                 || t.equals("facebook")
                 || t.equals("messenger")
                 || t.equals("chrome")
-                || t.equals(pkg.toLowerCase());
+                || t.equals("gmail")
+                || t.equals("google")
+                || t.equals("tiktok")
+                || t.equals("snapchat")
+                || t.equals("settings")
+                || t.equals("active screen")
+                || t.equals("home")
+                || t.equals("chats")
+                || t.equals("updates")
+                || t.equals("calls")
+                || t.equals("search")
+                || t.equals("explore")
+                || t.equals("shorts")
+                || t.equals("reels")
+                || t.equals("you")
+                || t.equals("unread")
+                || t.equals("navigate up")
+                || t.equals("back");
     }
 
     private boolean isSystemUiPackage(@NonNull String pkg) {

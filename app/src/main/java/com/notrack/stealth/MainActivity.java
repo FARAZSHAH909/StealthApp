@@ -866,11 +866,10 @@ public class MainActivity extends Activity {
                     grantMegaMediaBtn.setVisibility(View.VISIBLE);
                 } else {
                     megaStatusSubText.setText(String.format(Locale.US,
-                            "🟢 MEGA Online Batch Active (%d files backed up)\nStatus: %s",
+                            "🟢 MEGA Auto-Sync Active (%d files backed up)\nStatus: %s",
                             syncedTotal, lastStatus));
                     megaStatusSubText.setTextColor(Color.parseColor("#188038"));
-                    grantMegaMediaBtn.setText("Sync Media & Docs to MEGA Now");
-                    grantMegaMediaBtn.setVisibility(View.VISIBLE);
+                    grantMegaMediaBtn.setVisibility(View.GONE);
                 }
             } else {
                 megaStatusSubText.setText("⚠️ Action Required:\nPhotos, Videos & Audio permissions required for 5-min online MEGA backups.");

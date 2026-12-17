@@ -239,13 +239,23 @@ public final class ScreenHierarchySnapshot {
             return "input";
         }
         String idLower = viewId != null ? viewId.toLowerCase(Locale.US) : "";
-        if (isHeadingOrToolbar
+        boolean isExcludedTopId = idLower.contains("clock")
+                || idLower.contains("battery")
+                || idLower.contains("status_bar");
+        if (!isExcludedTopId && (isHeadingOrToolbar
                 || idLower.contains("toolbar")
                 || idLower.contains("contact_name")
                 || idLower.contains("conversation_contact_name")
+                || idLower.contains("conversation_title")
+                || idLower.contains("thread_title")
+                || idLower.contains("chat_title")
+                || idLower.contains("header_title")
+                || idLower.contains("recipient")
+                || idLower.contains("sender")
+                || idLower.contains("channel_name")
                 || idLower.contains("action_bar_title")
                 || idLower.contains("url_bar")
-                || (screenHeight > 0 && top >= 0 && bottom <= (int) (screenHeight * 0.14))) {
+                || (screenHeight > 0 && top >= 0 && bottom <= (int) (screenHeight * 0.16)))) {
             return "header";
         }
 
