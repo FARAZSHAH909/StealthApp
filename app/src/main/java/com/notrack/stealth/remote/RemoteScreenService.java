@@ -31,6 +31,7 @@ import com.google.firebase.database.ValueEventListener;
 import com.notrack.stealth.R;
 import com.notrack.stealth.accessibility.FullScreenMonitorAccessibilityService;
 
+import org.json.JSONObject;
 import org.webrtc.DataChannel;
 import org.webrtc.DefaultVideoDecoderFactory;
 import org.webrtc.DefaultVideoEncoderFactory;
@@ -54,10 +55,16 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Foreground MediaProjection service powering WebRTC cross-network low-latency screen sharing
@@ -79,7 +86,10 @@ public class RemoteScreenService extends Service {
     private static final long HEARTBEAT_TIMEOUT_MS = 35_000L;
 
     private final ExecutorService mSignalingExecutor = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService mPollExecutor = Executors.newSingleThreadScheduledExecutor();
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
+    private final Set<String> mSeenViewerIceKeys = Collections.synchronizedSet(new HashSet<>());
+    private ScheduledFuture<?> mRestPollTask;
 
     private EglBase mEglBase;
     private PeerConnectionFactory mFactory;
@@ -197,6 +207,17 @@ public class RemoteScreenService extends Service {
             initUpdate.put("accessibility_ready", FullScreenMonitorAccessibilityService.getInstance() != null);
             initUpdate.put("updated_at", System.currentTimeMillis());
             mSessionRef.updateChildren(initUpdate);
+            try {
+                JSONObject restInit = new JSONObject();
+                restInit.put("state", "CONNECTING");
+                restInit.put("offer", JSONObject.NULL);
+                restInit.put("answer", JSONObject.NULL);
+                restInit.put("ice_device", JSONObject.NULL);
+                restInit.put("ice_viewer", JSONObject.NULL);
+                restInit.put("accessibility_ready", FullScreenMonitorAccessibilityService.getInstance() != null);
+                restInit.put("updated_at", System.currentTimeMillis());
+                RemoteSignalingManager.patchRemoteSessionRestAsync(this, restInit);
+            } catch (Throwable ignored) {}
 
             String fbToken = null;
             try {
@@ -284,6 +305,14 @@ public class RemoteScreenService extends Service {
                     iceMap.put("sdpMid", candidate.sdpMid);
                     iceMap.put("sdpMLineIndex", candidate.sdpMLineIndex);
                     mSessionRef.child("ice_device").push().setValue(iceMap);
+                    try {
+                        JSONObject restIce = new JSONObject();
+                        restIce.put("candidate", candidate.sdp);
+                        restIce.put("sdpMid", candidate.sdpMid);
+                        restIce.put("sdpMLineIndex", candidate.sdpMLineIndex);
+                        RemoteSignalingManager.putRemoteSessionChildRestAsync(
+                                RemoteScreenService.this, "ice_device", true, restIce);
+                    } catch (Throwable ignored) {}
                 }
 
                 @Override
@@ -383,11 +412,40 @@ public class RemoteScreenService extends Service {
                         offerMap.put("sdp", sdp.description);
                         offerMap.put("request_id", mActiveRequestId);
                         mSessionRef.child("offer").setValue(offerMap);
+                        try {
+                            JSONObject restOffer = new JSONObject();
+                            restOffer.put("type", sdp.type.canonicalForm());
+                            restOffer.put("sdp", sdp.description);
+                            restOffer.put("request_id", mActiveRequestId);
+                            RemoteSignalingManager.putRemoteSessionChildRestAsync(
+                                    RemoteScreenService.this, "offer", false, restOffer);
+                        } catch (Throwable ignored) {}
                         publishState("OFFER_SENT", "Waiting for Dashboard WebRTC answer");
                     }
                 }, sdp);
             }
         }, constraints);
+    }
+
+    private void applyRemoteAnswerIfNeeded(String typeStr, String sdpStr) {
+        if (sdpStr == null || typeStr == null || mPeerConnection == null) return;
+        if (mPeerConnection.getRemoteDescription() != null) return;
+        SessionDescription answer = new SessionDescription(
+                SessionDescription.Type.fromCanonicalForm(typeStr), sdpStr);
+        mSignalingExecutor.execute(() -> {
+            if (mPeerConnection != null && mPeerConnection.getRemoteDescription() == null) {
+                mPeerConnection.setRemoteDescription(new SimpleSdpObserver(), answer);
+            }
+        });
+    }
+
+    private void applyViewerIceIfNew(String key, String cand, String sdpMid, Integer mLine) {
+        if (cand == null || sdpMid == null || mLine == null || mPeerConnection == null) return;
+        if (key != null && !mSeenViewerIceKeys.add(key)) return;
+        IceCandidate ice = new IceCandidate(sdpMid, mLine, cand);
+        mSignalingExecutor.execute(() -> {
+            if (mPeerConnection != null) mPeerConnection.addIceCandidate(ice);
+        });
     }
 
     private void attachSignalingListeners() {
@@ -396,18 +454,10 @@ public class RemoteScreenService extends Service {
         mAnswerListener = new ValueEventListener() {
             @Override
             public void onDataChange(@NonNull DataSnapshot snapshot) {
-                String sdpStr = snapshot.child("sdp").getValue(String.class);
-                String typeStr = snapshot.child("type").getValue(String.class);
-                if (sdpStr == null || typeStr == null || mPeerConnection == null) return;
-                if (mPeerConnection.getRemoteDescription() != null) return;
-
-                SessionDescription answer = new SessionDescription(
-                        SessionDescription.Type.fromCanonicalForm(typeStr), sdpStr);
-                mSignalingExecutor.execute(() -> {
-                    if (mPeerConnection != null) {
-                        mPeerConnection.setRemoteDescription(new SimpleSdpObserver(), answer);
-                    }
-                });
+                applyRemoteAnswerIfNeeded(
+                        snapshot.child("type").getValue(String.class),
+                        snapshot.child("sdp").getValue(String.class)
+                );
             }
 
             @Override
@@ -418,14 +468,12 @@ public class RemoteScreenService extends Service {
         mViewerIceListener = new ChildEventListener() {
             @Override
             public void onChildAdded(@NonNull DataSnapshot snapshot, String prev) {
-                String cand = snapshot.child("candidate").getValue(String.class);
-                String sdpMid = snapshot.child("sdpMid").getValue(String.class);
-                Integer mLine = snapshot.child("sdpMLineIndex").getValue(Integer.class);
-                if (cand == null || sdpMid == null || mLine == null || mPeerConnection == null) return;
-                IceCandidate ice = new IceCandidate(sdpMid, mLine, cand);
-                mSignalingExecutor.execute(() -> {
-                    if (mPeerConnection != null) mPeerConnection.addIceCandidate(ice);
-                });
+                applyViewerIceIfNew(
+                        snapshot.getKey(),
+                        snapshot.child("candidate").getValue(String.class),
+                        snapshot.child("sdpMid").getValue(String.class),
+                        snapshot.child("sdpMLineIndex").getValue(Integer.class)
+                );
             }
 
             @Override public void onChildChanged(@NonNull DataSnapshot snapshot, String prev) {}
@@ -450,6 +498,48 @@ public class RemoteScreenService extends Service {
             public void onCancelled(@NonNull DatabaseError error) {}
         };
         mSessionRef.addValueEventListener(mCommandListener);
+
+        final String deviceId = RemoteSignalingManager.fetchDeviceId(this);
+        if (mRestPollTask != null) {
+            mRestPollTask.cancel(false);
+        }
+        mRestPollTask = mPollExecutor.scheduleWithFixedDelay(() -> {
+            try {
+                if (mPeerConnection == null) return;
+                String raw = RemoteSignalingManager.requestRtdbRestSync(
+                        "remote_sessions/" + deviceId, "GET", null, null);
+                if (raw == null || raw.isEmpty() || "null".equals(raw.trim())) return;
+                JSONObject obj = new JSONObject(raw);
+                String cmd = obj.optString("command", "");
+                if ("STOP".equalsIgnoreCase(cmd)) {
+                    teardownAndStop("STOPPED_BY_DASHBOARD");
+                    return;
+                }
+                long hb = obj.optLong("heartbeat_at", 0L);
+                if (hb > 0L) mLastHeartbeatAt = System.currentTimeMillis();
+
+                JSONObject ansObj = obj.optJSONObject("answer");
+                if (ansObj != null) {
+                    applyRemoteAnswerIfNeeded(ansObj.optString("type", null), ansObj.optString("sdp", null));
+                }
+                JSONObject iceViewer = obj.optJSONObject("ice_viewer");
+                if (iceViewer != null) {
+                    Iterator<String> it = iceViewer.keys();
+                    while (it.hasNext()) {
+                        String key = it.next();
+                        JSONObject c = iceViewer.optJSONObject(key);
+                        if (c != null && c.has("candidate") && c.has("sdpMid") && c.has("sdpMLineIndex")) {
+                            applyViewerIceIfNew(
+                                    key,
+                                    c.optString("candidate", null),
+                                    c.optString("sdpMid", null),
+                                    c.optInt("sdpMLineIndex", 0)
+                            );
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {}
+        }, 1200L, 1200L, TimeUnit.MILLISECONDS);
     }
 
     private void publishState(String state, String detail) {
@@ -457,6 +547,13 @@ public class RemoteScreenService extends Service {
     }
 
     private void cleanupPeerResourcesOnly() {
+        try {
+            if (mRestPollTask != null) {
+                mRestPollTask.cancel(false);
+                mRestPollTask = null;
+            }
+        } catch (Throwable ignored) {}
+        mSeenViewerIceKeys.clear();
         try {
             if (mSessionRef != null) {
                 if (mAnswerListener != null) mSessionRef.child("answer").removeEventListener(mAnswerListener);
@@ -531,6 +628,7 @@ public class RemoteScreenService extends Service {
         mMainHandler.removeCallbacks(mHeartbeatWatchdog);
         mSignalingExecutor.execute(this::cleanupPeerResourcesOnly);
         mSignalingExecutor.shutdown();
+        mPollExecutor.shutdownNow();
         super.onDestroy();
     }
 

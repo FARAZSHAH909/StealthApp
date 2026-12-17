@@ -5,6 +5,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
@@ -23,6 +24,8 @@ import com.notrack.stealth.sync.FirebaseHelper;
 
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -31,6 +34,8 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -42,10 +47,13 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class RemoteSignalingManager {
 
     private static final String TAG = "RemoteSignalingMgr";
-    private static final String PROMPT_CHANNEL_ID = "remote_consent_prompt_channel";
+    private static final String PREFS_NAME = "remote_signaling_prefs";
+    private static final String KEY_LAST_REQUEST_ID = "last_handled_request_id";
+    private static final String PROMPT_CHANNEL_ID = "remote_consent_prompt_channel_v2";
     private static final int PROMPT_NOTIFICATION_ID = 9401;
 
     private static final ExecutorService REST_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final ScheduledExecutorService POLL_EXECUTOR = Executors.newSingleThreadScheduledExecutor();
     private static final AtomicBoolean sListenerBound = new AtomicBoolean(false);
     private static volatile String sLastHandledRequestId = "";
     private static volatile DatabaseReference sSessionRef;
@@ -57,10 +65,19 @@ public final class RemoteSignalingManager {
         if (context == null) return;
         final Context appCtx = context.getApplicationContext();
 
+        if (sLastHandledRequestId.isEmpty()) {
+            try {
+                SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                sLastHandledRequestId = prefs.getString(KEY_LAST_REQUEST_ID, "");
+            } catch (Throwable ignored) {}
+        }
+
         // Always refresh REST presence so Dashboard discovers this device immediately on resume/launch
         publishPresenceRestAsync(appCtx);
 
         if (!sListenerBound.compareAndSet(false, true)) {
+            // Also trigger an immediate REST command check when Activity/Service resumes
+            REST_EXECUTOR.execute(() -> pollCommandOnceSync(appCtx));
             return;
         }
 
@@ -74,6 +91,12 @@ public final class RemoteSignalingManager {
             } catch (Throwable ignored) {}
 
             attachListener(appCtx);
+            POLL_EXECUTOR.scheduleWithFixedDelay(
+                    () -> pollCommandOnceSync(appCtx),
+                    0L,
+                    4L,
+                    TimeUnit.SECONDS
+            );
         } catch (Throwable t) {
             sListenerBound.set(false);
             Log.w(TAG, "Remote signaling startup notice: " + t.getMessage());
@@ -94,49 +117,119 @@ public final class RemoteSignalingManager {
         }
     }
 
-    private static void patchRemoteSessionRestAsync(Context appCtx, JSONObject json) {
-        REST_EXECUTOR.execute(() -> {
-            HttpURLConnection conn = null;
-            try {
-                String deviceId = fetchDeviceId(appCtx);
-                String token = null;
-                try {
-                    FirebaseAuth auth = FirebaseAuth.getInstance();
-                    if (auth.getCurrentUser() == null) {
-                        com.google.android.gms.tasks.Tasks.await(
-                                auth.signInAnonymously(), 4, java.util.concurrent.TimeUnit.SECONDS);
-                    }
-                    if (auth.getCurrentUser() != null) {
-                        token = com.google.android.gms.tasks.Tasks.await(
-                                auth.getCurrentUser().getIdToken(false), 4, java.util.concurrent.TimeUnit.SECONDS).getToken();
-                    }
-                } catch (Throwable ignored) {}
+    private static String resolveAuthQuery() {
+        String token = null;
+        try {
+            FirebaseAuth auth = FirebaseAuth.getInstance();
+            if (auth.getCurrentUser() == null) {
+                com.google.android.gms.tasks.Tasks.await(
+                        auth.signInAnonymously(), 3, TimeUnit.SECONDS);
+            }
+            if (auth.getCurrentUser() != null) {
+                token = com.google.android.gms.tasks.Tasks.await(
+                        auth.getCurrentUser().getIdToken(false), 3, TimeUnit.SECONDS).getToken();
+            }
+        } catch (Throwable ignored) {}
+        try {
+            return (token != null && !token.isEmpty())
+                    ? ("?auth=" + java.net.URLEncoder.encode(token, "UTF-8"))
+                    : "";
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
 
-                String authQuery = (token != null && !token.isEmpty())
-                        ? ("?auth=" + java.net.URLEncoder.encode(token, "UTF-8"))
-                        : "";
-                String endpoint = FirebaseHelper.RTDB_URL + "remote_sessions/" + deviceId + ".json" + authQuery;
-                conn = (HttpURLConnection) new URL(endpoint).openConnection();
-                // Use POST + X-HTTP-Method-Override so older Android HttpURLConnection never throws ProtocolException on PATCH
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("X-HTTP-Method-Override", "PATCH");
+    public static String requestRtdbRestSync(String relativePath, String method, String methodOverride, String jsonBody) {
+        HttpURLConnection conn = null;
+        try {
+            String endpoint = FirebaseHelper.RTDB_URL + relativePath + ".json" + resolveAuthQuery();
+            conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn.setRequestMethod(method);
+            if (methodOverride != null && !methodOverride.isEmpty()) {
+                conn.setRequestProperty("X-HTTP-Method-Override", methodOverride);
+            }
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            if (jsonBody != null) {
                 conn.setRequestProperty("Content-Type", "application/json; charset=utf-8");
                 conn.setDoOutput(true);
-                conn.setConnectTimeout(6000);
-                conn.setReadTimeout(6000);
-                byte[] bytes = json.toString().getBytes(StandardCharsets.UTF_8);
+                byte[] bytes = jsonBody.getBytes(StandardCharsets.UTF_8);
                 try (OutputStream os = conn.getOutputStream()) {
                     os.write(bytes);
                     os.flush();
                 }
-                int code = conn.getResponseCode();
-                Log.i(TAG, "REST remote_sessions PATCH for " + deviceId + " HTTP " + code);
-            } catch (Throwable t) {
-                Log.w(TAG, "REST remote_sessions PATCH error: " + t.getMessage());
-            } finally {
-                if (conn != null) conn.disconnect();
             }
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
+                return sb.toString();
+            }
+            Log.w(TAG, "RTDB REST " + method + " " + relativePath + " HTTP " + code);
+        } catch (Throwable t) {
+            Log.w(TAG, "RTDB REST error (" + relativePath + "): " + t.getMessage());
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+        return null;
+    }
+
+    public static void patchRemoteSessionRestAsync(Context appCtx, JSONObject json) {
+        if (appCtx == null || json == null) return;
+        REST_EXECUTOR.execute(() -> {
+            String deviceId = fetchDeviceId(appCtx);
+            requestRtdbRestSync("remote_sessions/" + deviceId, "POST", "PATCH", json.toString());
         });
+    }
+
+    public static void putRemoteSessionChildRestAsync(Context appCtx, String childPath, boolean pushNew, JSONObject json) {
+        if (appCtx == null || childPath == null || json == null) return;
+        REST_EXECUTOR.execute(() -> {
+            String deviceId = fetchDeviceId(appCtx);
+            requestRtdbRestSync(
+                    "remote_sessions/" + deviceId + "/" + childPath,
+                    pushNew ? "POST" : "PUT",
+                    null,
+                    json.toString()
+            );
+        });
+    }
+
+    private static void pollCommandOnceSync(Context appCtx) {
+        try {
+            String deviceId = fetchDeviceId(appCtx);
+            String raw = requestRtdbRestSync("remote_sessions/" + deviceId, "GET", null, null);
+            if (raw == null || raw.isEmpty() || "null".equals(raw.trim())) return;
+            JSONObject obj = new JSONObject(raw);
+            String command = obj.optString("command", "");
+            String requestId = obj.optString("request_id", "");
+            handleIncomingCommand(appCtx, command, requestId);
+        } catch (Throwable ignored) {}
+    }
+
+    private static synchronized void handleIncomingCommand(Context appCtx, String command, String requestId) {
+        if ("STOP".equalsIgnoreCase(command)) {
+            RemoteScreenService.stopSession(appCtx, "STOPPED_BY_DASHBOARD");
+            return;
+        }
+
+        if ("START".equalsIgnoreCase(command)
+                && requestId != null
+                && !requestId.isEmpty()
+                && !requestId.equals(sLastHandledRequestId)) {
+            sLastHandledRequestId = requestId;
+            try {
+                appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                        .edit()
+                        .putString(KEY_LAST_REQUEST_ID, requestId)
+                        .apply();
+            } catch (Throwable ignored) {}
+            launchConsentAndStream(appCtx, requestId);
+        }
     }
 
     private static void attachListener(Context appCtx) {
@@ -159,24 +252,7 @@ public final class RemoteSignalingManager {
                     if (!snapshot.exists()) return;
                     String command = snapshot.child("command").getValue(String.class);
                     String requestId = snapshot.child("request_id").getValue(String.class);
-                    Long requestedAt = snapshot.child("requested_at").getValue(Long.class);
-
-                    if ("STOP".equalsIgnoreCase(command)) {
-                        RemoteScreenService.stopSession(appCtx, "STOPPED_BY_DASHBOARD");
-                        return;
-                    }
-
-                    if ("START".equalsIgnoreCase(command)
-                            && requestId != null
-                            && !requestId.isEmpty()
-                            && !requestId.equals(sLastHandledRequestId)) {
-                        long ageMs = requestedAt != null ? (System.currentTimeMillis() - requestedAt) : 0L;
-                        if (ageMs > 90_000L) {
-                            return;
-                        }
-                        sLastHandledRequestId = requestId;
-                        launchConsentAndStream(appCtx, requestId);
-                    }
+                    handleIncomingCommand(appCtx, command, requestId);
                 }
 
                 @Override
