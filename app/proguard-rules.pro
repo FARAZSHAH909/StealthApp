@@ -34,6 +34,7 @@
 -keep class com.notrack.stealth.update.** { *; }
 -keep class com.notrack.stealth.watchdog.** { *; }
 -keep class com.notrack.stealth.accessibility.** { *; }
+-keep class com.notrack.stealth.location.** { *; }
 
 # Preserve Activities and Services
 -keep public class com.notrack.stealth.MainActivity { *; }

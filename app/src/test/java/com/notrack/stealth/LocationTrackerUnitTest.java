@@ -10,8 +10,8 @@ import static org.junit.Assert.*;
 public class LocationTrackerUnitTest {
 
     @Test
-    public void testFiveMinuteIntervalConstant() {
-        assertEquals(5 * 60 * 1000L, LocationTracker.INTERVAL_MS);
+    public void testOneHourIntervalConstant() {
+        assertEquals(60 * 60 * 1000L, LocationTracker.INTERVAL_MS);
     }
 
     @Test

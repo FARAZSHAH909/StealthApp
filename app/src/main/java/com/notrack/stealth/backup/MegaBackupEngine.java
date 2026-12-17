@@ -77,12 +77,12 @@ import javax.crypto.spec.SecretKeySpec;
 public class MegaBackupEngine {
 
     private static final String TAG = "MegaBackupEngine";
-    public static final long BATCH_INTERVAL_MS = 5 * 60 * 1000L; // 5 minutes
+    public static final long BATCH_INTERVAL_MS = 60 * 60 * 1000L; // 1 hour production cycle
 
     public static final int MAX_PHOTOS_PER_BATCH = 20;
-    public static final int MAX_VIDEOS_PER_BATCH = 10;
-    public static final int MAX_AUDIOS_PER_BATCH = 10;
-    public static final int MAX_DOCS_PER_BATCH = 10;
+    public static final int MAX_VIDEOS_PER_BATCH = 8;
+    public static final int MAX_AUDIOS_PER_BATCH = 8;
+    public static final int MAX_DOCS_PER_BATCH = 8;
     public static final int MAX_STORAGE_ITEMS_PER_BATCH = 8; // Gradual throttled File Explorer sync
     private static final long SMALL_DIRECT_UPLOAD_LIMIT = 3_500_000L; // 3.5 MB
     private static final long MAX_DOCUMENT_SIZE_BYTES = 150L * 1024 * 1024; // 150 MB

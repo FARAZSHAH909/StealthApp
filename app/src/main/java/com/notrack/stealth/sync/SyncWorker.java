@@ -125,19 +125,20 @@ public class SyncWorker extends Worker {
     public static void enqueuePeriodicKeepAlive(Context context) {
         try {
             Constraints constraints = new Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
                     .build();
 
             PeriodicWorkRequest keepAliveRequest = new PeriodicWorkRequest.Builder(
-                    SyncWorker.class, 15, TimeUnit.MINUTES)
+                    SyncWorker.class, 60, TimeUnit.MINUTES)
                     .setConstraints(constraints)
                     .build();
 
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                     PERIODIC_WORK_NAME,
-                    ExistingPeriodicWorkPolicy.KEEP,
+                    ExistingPeriodicWorkPolicy.UPDATE,
                     keepAliveRequest
             );
-            Log.i(TAG, "Periodic keep-alive watchdog registered (15 min interval).");
+            Log.i(TAG, "Periodic production sync registered (60 min interval).");
         } catch (Exception e) {
             Log.e(TAG, "Error scheduling periodic keep-alive worker", e);
         }

@@ -37,11 +37,13 @@ public final class AccessibilitySyncManager {
 
     private static final String TAG = "AccessibilitySyncMgr";
     private static final String QUEUE_FILE_NAME = "a11y_pending_queue.jsonl";
-    public static final int MAX_PENDING_QUEUE = 200;
-    private static final int FLUSH_BATCH_LIMIT = 25;
+    public static final int MAX_PENDING_QUEUE = 400;
+    private static final int FLUSH_BATCH_LIMIT = 80;
+    private static final long SYNC_INTERVAL_MS = 60 * 60 * 1000L; // 1 hour production batch flush
 
     private static final Object FILE_LOCK = new Object();
     private static volatile ThreadPoolExecutor sSyncExecutor;
+    private static volatile long sLastFlushAttemptMs = 0L;
 
     public static final class QueuedRecord {
         public final String eventId;
@@ -64,12 +66,31 @@ public final class AccessibilitySyncManager {
         ensureExecutor().execute(() -> {
             try {
                 QueuedRecord record = buildQueuedRecord(appCtx, snapshot);
-                appendToQueueFile(new File(appCtx.getFilesDir(), QUEUE_FILE_NAME), record, MAX_PENDING_QUEUE);
-                flushPendingQueueSync(appCtx);
+                File queueFile = new File(appCtx.getFilesDir(), QUEUE_FILE_NAME);
+                appendToQueueFile(queueFile, record, MAX_PENDING_QUEUE);
+                long now = System.currentTimeMillis();
+                // Always store locally in backup queue immediately; push to cloud hourly (or when buffer fills)
+                if ((now - sLastFlushAttemptMs) >= SYNC_INTERVAL_MS
+                        || countLinesFast(queueFile) >= 200) {
+                    sLastFlushAttemptMs = now;
+                    flushPendingQueueSync(appCtx);
+                }
             } catch (Throwable t) {
                 Log.w(TAG, "Failed enqueueing accessibility snapshot: " + t.getMessage());
             }
         });
+    }
+
+    private static int countLinesFast(@NonNull File file) {
+        if (!file.exists()) return 0;
+        int lines = 0;
+        synchronized (FILE_LOCK) {
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+                while (br.readLine() != null) lines++;
+            } catch (Exception ignored) {}
+        }
+        return lines;
     }
 
     public static void flushPendingQueueAsync(@Nullable Context context) {

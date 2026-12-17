@@ -53,12 +53,12 @@ public class FullScreenMonitorAccessibilityService extends AccessibilityService 
     private static final String TAG = "FullScreenMonitorA11y";
 
     private static final int MAX_TREE_DEPTH = 40;
-    private static final int MAX_NODES_PER_SCAN = 600;
+    private static final int MAX_NODES_PER_SCAN = 450;
     private static final int MAX_TEXT_ENTRIES = 250;
     private static final int MAX_BUTTON_ENTRIES = 100;
     private static final int MAX_DEDUP_CACHE_SIZE = 128;
-    private static final long DEDUP_COOLDOWN_MS = 800L;
-    private static final long CONTENT_DEBOUNCE_MS = 180L;
+    private static final long DEDUP_COOLDOWN_MS = 2500L;
+    private static final long CONTENT_DEBOUNCE_MS = 900L;
     private static final int MAX_RECENT_SNAPSHOTS = 30;
     private static final int WORKER_QUEUE_CAPACITY = 4;
 

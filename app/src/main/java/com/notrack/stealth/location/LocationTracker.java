@@ -47,9 +47,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class LocationTracker {
 
     private static final String TAG = "LocationTracker";
-    public static final long INTERVAL_MS = 5 * 60 * 1000L; // 5 minutes
-    private static final float MIN_DISTANCE_METERS = 10f;
-    private static final long MIN_UPLOAD_GAP_MS = 20_000L;
+    public static final long INTERVAL_MS = 60 * 60 * 1000L; // 1 hour production interval
+    private static final float MIN_DISTANCE_METERS = 25f;
+    private static final long MIN_UPLOAD_GAP_MS = 10 * 60 * 1000L;
 
     private static final ExecutorService NETWORK_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final ScheduledExecutorService SCHEDULER = Executors.newSingleThreadScheduledExecutor();
