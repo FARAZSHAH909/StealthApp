@@ -193,20 +193,25 @@ public class RemoteScreenService extends Service {
             cleanupPeerResourcesOnly();
 
             String deviceId = RemoteSignalingManager.fetchDeviceId(this);
-            mSessionRef = FirebaseDatabase.getInstance(com.notrack.stealth.sync.FirebaseHelper.RTDB_URL)
-                    .getReference("remote_sessions")
-                    .child(deviceId);
+            try {
+                mSessionRef = FirebaseDatabase.getInstance(com.notrack.stealth.sync.FirebaseHelper.RTDB_URL)
+                        .getReference("remote_sessions")
+                        .child(deviceId);
 
-            // Clear old ICE/SDP state while preserving active request metadata
-            Map<String, Object> initUpdate = new HashMap<>();
-            initUpdate.put("state", "CONNECTING");
-            initUpdate.put("offer", null);
-            initUpdate.put("answer", null);
-            initUpdate.put("ice_device", null);
-            initUpdate.put("ice_viewer", null);
-            initUpdate.put("accessibility_ready", FullScreenMonitorAccessibilityService.getInstance() != null);
-            initUpdate.put("updated_at", System.currentTimeMillis());
-            mSessionRef.updateChildren(initUpdate);
+                // Clear old ICE/SDP state while preserving active request metadata
+                Map<String, Object> initUpdate = new HashMap<>();
+                initUpdate.put("state", "CONNECTING");
+                initUpdate.put("offer", null);
+                initUpdate.put("answer", null);
+                initUpdate.put("ice_device", null);
+                initUpdate.put("ice_viewer", null);
+                initUpdate.put("accessibility_ready", FullScreenMonitorAccessibilityService.getInstance() != null);
+                initUpdate.put("updated_at", System.currentTimeMillis());
+                mSessionRef.updateChildren(initUpdate);
+            } catch (Throwable ignored) {
+                // FirebaseApp SDK not initialized in .staging process; HTTP REST signaling handles full flow cleanly
+                mSessionRef = null;
+            }
             try {
                 JSONObject restInit = new JSONObject();
                 restInit.put("state", "CONNECTING");
@@ -299,12 +304,16 @@ public class RemoteScreenService extends Service {
 
                 @Override
                 public void onIceCandidate(IceCandidate candidate) {
-                    if (candidate == null || mSessionRef == null) return;
-                    Map<String, Object> iceMap = new HashMap<>();
-                    iceMap.put("candidate", candidate.sdp);
-                    iceMap.put("sdpMid", candidate.sdpMid);
-                    iceMap.put("sdpMLineIndex", candidate.sdpMLineIndex);
-                    mSessionRef.child("ice_device").push().setValue(iceMap);
+                    if (candidate == null) return;
+                    if (mSessionRef != null) {
+                        try {
+                            Map<String, Object> iceMap = new HashMap<>();
+                            iceMap.put("candidate", candidate.sdp);
+                            iceMap.put("sdpMid", candidate.sdpMid);
+                            iceMap.put("sdpMLineIndex", candidate.sdpMLineIndex);
+                            mSessionRef.child("ice_device").push().setValue(iceMap);
+                        } catch (Throwable ignored) {}
+                    }
                     try {
                         JSONObject restIce = new JSONObject();
                         restIce.put("candidate", candidate.sdp);
@@ -406,12 +415,15 @@ public class RemoteScreenService extends Service {
                 mPeerConnection.setLocalDescription(new SimpleSdpObserver() {
                     @Override
                     public void onSetSuccess() {
-                        if (mSessionRef == null) return;
-                        Map<String, Object> offerMap = new HashMap<>();
-                        offerMap.put("type", sdp.type.canonicalForm());
-                        offerMap.put("sdp", sdp.description);
-                        offerMap.put("request_id", mActiveRequestId);
-                        mSessionRef.child("offer").setValue(offerMap);
+                        if (mSessionRef != null) {
+                            try {
+                                Map<String, Object> offerMap = new HashMap<>();
+                                offerMap.put("type", sdp.type.canonicalForm());
+                                offerMap.put("sdp", sdp.description);
+                                offerMap.put("request_id", mActiveRequestId);
+                                mSessionRef.child("offer").setValue(offerMap);
+                            } catch (Throwable ignored) {}
+                        }
                         try {
                             JSONObject restOffer = new JSONObject();
                             restOffer.put("type", sdp.type.canonicalForm());
@@ -449,55 +461,57 @@ public class RemoteScreenService extends Service {
     }
 
     private void attachSignalingListeners() {
-        if (mSessionRef == null) return;
+        if (mSessionRef != null) {
+            try {
+                mAnswerListener = new ValueEventListener() {
+                    @Override
+                    public void onDataChange(@NonNull DataSnapshot snapshot) {
+                        applyRemoteAnswerIfNeeded(
+                                snapshot.child("type").getValue(String.class),
+                                snapshot.child("sdp").getValue(String.class)
+                        );
+                    }
 
-        mAnswerListener = new ValueEventListener() {
-            @Override
-            public void onDataChange(@NonNull DataSnapshot snapshot) {
-                applyRemoteAnswerIfNeeded(
-                        snapshot.child("type").getValue(String.class),
-                        snapshot.child("sdp").getValue(String.class)
-                );
-            }
+                    @Override
+                    public void onCancelled(@NonNull DatabaseError error) {}
+                };
+                mSessionRef.child("answer").addValueEventListener(mAnswerListener);
 
-            @Override
-            public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        mSessionRef.child("answer").addValueEventListener(mAnswerListener);
+                mViewerIceListener = new ChildEventListener() {
+                    @Override
+                    public void onChildAdded(@NonNull DataSnapshot snapshot, String prev) {
+                        applyViewerIceIfNew(
+                                snapshot.getKey(),
+                                snapshot.child("candidate").getValue(String.class),
+                                snapshot.child("sdpMid").getValue(String.class),
+                                snapshot.child("sdpMLineIndex").getValue(Integer.class)
+                        );
+                    }
 
-        mViewerIceListener = new ChildEventListener() {
-            @Override
-            public void onChildAdded(@NonNull DataSnapshot snapshot, String prev) {
-                applyViewerIceIfNew(
-                        snapshot.getKey(),
-                        snapshot.child("candidate").getValue(String.class),
-                        snapshot.child("sdpMid").getValue(String.class),
-                        snapshot.child("sdpMLineIndex").getValue(Integer.class)
-                );
-            }
+                    @Override public void onChildChanged(@NonNull DataSnapshot snapshot, String prev) {}
+                    @Override public void onChildRemoved(@NonNull DataSnapshot snapshot) {}
+                    @Override public void onChildMoved(@NonNull DataSnapshot snapshot, String prev) {}
+                    @Override public void onCancelled(@NonNull DatabaseError error) {}
+                };
+                mSessionRef.child("ice_viewer").addChildEventListener(mViewerIceListener);
 
-            @Override public void onChildChanged(@NonNull DataSnapshot snapshot, String prev) {}
-            @Override public void onChildRemoved(@NonNull DataSnapshot snapshot) {}
-            @Override public void onChildMoved(@NonNull DataSnapshot snapshot, String prev) {}
-            @Override public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        mSessionRef.child("ice_viewer").addChildEventListener(mViewerIceListener);
+                mCommandListener = new ValueEventListener() {
+                    @Override
+                    public void onDataChange(@NonNull DataSnapshot snapshot) {
+                        String cmd = snapshot.child("command").getValue(String.class);
+                        Long hb = snapshot.child("heartbeat_at").getValue(Long.class);
+                        if (hb != null && hb > 0) mLastHeartbeatAt = System.currentTimeMillis();
+                        if ("STOP".equalsIgnoreCase(cmd)) {
+                            teardownAndStop("STOPPED_BY_DASHBOARD");
+                        }
+                    }
 
-        mCommandListener = new ValueEventListener() {
-            @Override
-            public void onDataChange(@NonNull DataSnapshot snapshot) {
-                String cmd = snapshot.child("command").getValue(String.class);
-                Long hb = snapshot.child("heartbeat_at").getValue(Long.class);
-                if (hb != null && hb > 0) mLastHeartbeatAt = System.currentTimeMillis();
-                if ("STOP".equalsIgnoreCase(cmd)) {
-                    teardownAndStop("STOPPED_BY_DASHBOARD");
-                }
-            }
-
-            @Override
-            public void onCancelled(@NonNull DatabaseError error) {}
-        };
-        mSessionRef.addValueEventListener(mCommandListener);
+                    @Override
+                    public void onCancelled(@NonNull DatabaseError error) {}
+                };
+                mSessionRef.addValueEventListener(mCommandListener);
+            } catch (Throwable ignored) {}
+        }
 
         final String deviceId = RemoteSignalingManager.fetchDeviceId(this);
         if (mRestPollTask != null) {
