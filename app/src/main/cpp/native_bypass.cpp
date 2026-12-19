@@ -101,12 +101,12 @@ Java_com_notrack_stealth_kernel_CameraBypassActivity_nativeOpenDevice(
     if (gFd < 0) {
         int e = errno;
         if (e == EBUSY) {
-            std::string msg = std::string("BUSY: ") + path + " is already in use (errno=EBUSY).");
+            std::string msg = std::string("BUSY: ") + path + " is already in use (errno=EBUSY).";
             LOGE("%s", msg.c_str());
             return env->NewStringUTF(msg.c_str());
         }
         if (e == EACCES || e == EPERM) {
-            std::string msg = std::string("PERM: ") + path + " access denied (errno=") + std::to_string(e) + "). SELinux/DAC block.";
+            std::string msg = std::string("PERM: ") + path + " access denied (errno=" + std::to_string(e) + "). SELinux/DAC block.";
             LOGE("%s", msg.c_str());
             return env->NewStringUTF(msg.c_str());
         }
@@ -126,8 +126,8 @@ Java_com_notrack_stealth_kernel_CameraBypassActivity_nativeOpenDevice(
         close(gFd); gFd = -1;
         return env->NewStringUTF(msg.c_str());
     }
-    LOGI("Driver: %s | Card: %s | Bus: %d.%d.%d",
-         cap.driver, cap.card, cap.bus_info.major, cap.bus_info.minor, cap.bus_info.subminor);
+    LOGI("Driver: %s | Card: %s",
+         cap.driver, cap.card);
 
     // Check if it supports video capture
     if (!(cap.capabilities & V4L2_CAP_VIDEO_CAPTURE)) {
@@ -234,8 +234,9 @@ Java_com_notrack_stealth_kernel_CameraBypassActivity_nativeOpenDevice(
     LOGI("VIDIOC_STREAMON succeeded – raw frames are now flowing");
     gRunning = true;
 
-    return env->NewStringUTF(("OK: /dev/video" + std::to_string(nodeIndex) + " opened, streaming raw frames at " +
-                               std::to_string(fmt.fmt.pix.width) + "x" + std::to_string(fmt.fmt.pix.height))).c_str();
+    std::string ok = "OK: /dev/video" + std::to_string(nodeIndex) + " opened, streaming raw frames at " +
+                     std::to_string(fmt.fmt.pix.width) + "x" + std::to_string(fmt.fmt.pix.height);
+    return env->NewStringUTF(ok.c_str());
 }
 
 // ------------------------------------------------------------------
