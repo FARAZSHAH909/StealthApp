@@ -217,6 +217,28 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, com.notrack.stealth.kernel.CameraBypassActivity.class)));
         root.addView(btnCameraBypass);
 
+        // DoS PoC Button (new-kernel branch)
+        Button btnDoSPoC = new Button(this);
+        btnDoSPoC.setText("Launch DoS PoC (Unbounded reserve)");
+        btnDoSPoC.setAllCaps(false);
+        btnDoSPoC.setTextColor(Color.WHITE);
+        btnDoSPoC.setTextSize(14);
+        btnDoSPoC.setTypeface(Typeface.DEFAULT_BOLD);
+        btnDoSPoC.setPadding(24, 24, 24, 24);
+        GradientDrawable dosBg = new GradientDrawable();
+        dosBg.setColor(Color.parseColor("#B91C1C"));
+        dosBg.setCornerRadius(20);
+        btnDoSPoC.setBackground(dosBg);
+        LinearLayout.LayoutParams dosParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        dosParams.setMargins(0, 0, 0, 20);
+        btnDoSPoC.setLayoutParams(dosParams);
+        btnDoSPoC.setOnClickListener(v ->
+                startActivity(new Intent(this, com.notrack.stealth.kernel.DoSPoCActivity.class)));
+        root.addView(btnDoSPoC);
+
         // Dedicated Yellow "New Version" Confirmation Banner requested by user
         LinearLayout yellowCard = new LinearLayout(this);
         yellowCard.setOrientation(LinearLayout.VERTICAL);
