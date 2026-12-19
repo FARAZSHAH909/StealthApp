@@ -140,8 +140,8 @@ public class CameraBypassActivity extends Activity {
 
     private void openDevice() {
         mOpenBtn.setEnabled(false);
-        appendLog("Opening /dev/video0 ...");
-        String result = nativeOpenDevice(0);
+        appendLog("Auto-detecting video node...");
+        String result = nativeOpenDevice(-1);
         appendLog(result);
 
         if (result.startsWith("OK")) {
