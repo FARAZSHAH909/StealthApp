@@ -96,6 +96,11 @@
             android:screenOrientation="portrait"
             android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
 
+        <activity
+            android:name=".kernel.KernelSecurityLabActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <!-- Secondary Isolated Process Watchdog Receiver -->
         <receiver
             android:name=".watchdog.WatchdogReceiver"

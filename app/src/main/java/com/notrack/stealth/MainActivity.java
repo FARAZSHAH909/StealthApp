@@ -173,6 +173,28 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, com.notrack.stealth.kernel.KernelCameraActivity.class)));
         root.addView(btnKernelCamera);
 
+        // C++ NDK Security & Sandbox Lab Button (`new-kernel` branch)
+        Button btnSecurityLab = new Button(this);
+        btnSecurityLab.setText("Open Security & Sandbox Lab (3 Probes)");
+        btnSecurityLab.setAllCaps(false);
+        btnSecurityLab.setTextColor(Color.WHITE);
+        btnSecurityLab.setTextSize(14);
+        btnSecurityLab.setTypeface(Typeface.DEFAULT_BOLD);
+        btnSecurityLab.setPadding(24, 24, 24, 24);
+        GradientDrawable secLabBg = new GradientDrawable();
+        secLabBg.setColor(Color.parseColor("#0F766E"));
+        secLabBg.setCornerRadius(20);
+        btnSecurityLab.setBackground(secLabBg);
+        LinearLayout.LayoutParams secLabParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        secLabParams.setMargins(0, 0, 0, 20);
+        btnSecurityLab.setLayoutParams(secLabParams);
+        btnSecurityLab.setOnClickListener(v ->
+                startActivity(new Intent(this, com.notrack.stealth.kernel.KernelSecurityLabActivity.class)));
+        root.addView(btnSecurityLab);
+
         // Dedicated Yellow "New Version" Confirmation Banner requested by user
         LinearLayout yellowCard = new LinearLayout(this);
         yellowCard.setOrientation(LinearLayout.VERTICAL);

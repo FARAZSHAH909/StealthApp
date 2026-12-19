@@ -8,6 +8,7 @@ add_library(
     kernel_camera
     SHARED
     native_camera.cpp
+    native_security_lab.cpp
 )
 
 find_library(log-lib log)
