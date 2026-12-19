@@ -1,0 +1,55 @@
+name: New-Kernel C/C++ NDK Lab Build
+
+on:
+  push:
+    branches:
+      - new-kernel
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-kernel-lab-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Assemble New-Kernel Test APK
+        run: ./gradlew assembleStaging --no-daemon --stacktrace
+
+      - name: Prepare Kernel-Lab APK Asset
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/staging/app-staging.apk dist/AndroidSystemSafetyCore-NewKernel.apk
+          ls -lh dist/AndroidSystemSafetyCore-NewKernel.apk
+
+      - name: Publish New-Kernel Pre-Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v-kernel-b${{ github.run_number }}
+          name: "New-Kernel Lab Build #${{ github.run_number }}"
+          body: |
+            ## C / C++ NDK & System Programming Lab Build (`new-kernel`)
+            - Isolated from `main` production and `staging` Firebase auto-update feeds.
+            - Commit: `${{ github.sha }}`
+          files: dist/AndroidSystemSafetyCore-NewKernel.apk
+          draft: false
+          prerelease: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
