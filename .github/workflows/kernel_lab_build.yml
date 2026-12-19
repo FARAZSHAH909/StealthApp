@@ -16,6 +16,8 @@ jobs:
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -30,6 +32,48 @@ jobs:
       - name: Run Unit Tests
         run: ./gradlew testDebugUnitTest --no-daemon
 
+      - name: Determine New-Kernel Version
+        id: versioning
+        run: |
+          # Fetch current version data from isolated New-Kernel Firebase node
+          FB_DATA=$(curl -s "https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_kernel.json")
+          echo "Current Firebase New-Kernel Data: $FB_DATA"
+
+          FB_VC=$(echo "$FB_DATA" | grep -o '"version_code":[0-9]*' | head -n1 | cut -d: -f2)
+          FB_VN=$(echo "$FB_DATA" | grep -o '"version_name":"[^"]*"' | head -n1 | cut -d'"' -f4 | sed 's/-kernel//g')
+
+          GRADLE_VC=$(grep -m1 'versionCode' app/build.gradle | tr -cd '0-9')
+          GRADLE_VN=$(grep -m1 'versionName' app/build.gradle | cut -d '"' -f 2)
+
+          echo "Detected Firebase VC: $FB_VC, Gradle VC: $GRADLE_VC"
+          echo "Detected Firebase VN: $FB_VN, Gradle VN: $GRADLE_VN"
+
+          if [ -n "$FB_VC" ] && [ "$FB_VC" -ge "$GRADLE_VC" ]; then
+            NEW_VC=$((FB_VC + 1))
+          else
+            NEW_VC=$((GRADLE_VC + 1))
+          fi
+
+          BASE_VN="${FB_VN:-$GRADLE_VN}"
+          if [[ "$BASE_VN" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            NEW_VN="${MAJOR}.$((MINOR + 1))"
+          else
+            NEW_VN="1.0"
+          fi
+
+          echo "==> AUTO-INCREMENTED NEW-KERNEL VERSION CODE: $NEW_VC"
+          echo "==> AUTO-INCREMENTED NEW-KERNEL VERSION NAME: $NEW_VN"
+
+          sed -i "s/versionCode [0-9]*/versionCode $NEW_VC/" app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"$NEW_VN\"/" app/build.gradle
+
+          KERNEL_TAG="v${NEW_VN}-kernel-b${NEW_VC}"
+          echo "version_code=$NEW_VC" >> $GITHUB_OUTPUT
+          echo "version_name=${NEW_VN}-kernel" >> $GITHUB_OUTPUT
+          echo "release_tag=$KERNEL_TAG" >> $GITHUB_OUTPUT
+
       - name: Assemble New-Kernel Test APK
         run: ./gradlew assembleStaging --no-daemon --stacktrace
 
@@ -42,14 +86,47 @@ jobs:
       - name: Publish New-Kernel Pre-Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v-kernel-b${{ github.run_number }}
-          name: "New-Kernel Lab Build #${{ github.run_number }}"
+          tag_name: ${{ steps.versioning.outputs.release_tag }}
+          name: "New-Kernel Lab Build ${{ steps.versioning.outputs.release_tag }}"
           body: |
             ## C / C++ NDK & System Programming Lab Build (`new-kernel`)
-            - Isolated from `main` production and `staging` Firebase auto-update feeds.
-            - Commit: `${{ github.sha }}`
+            - **Version Name:** ${{ steps.versioning.outputs.version_name }}
+            - **Version Code:** ${{ steps.versioning.outputs.version_code }}
+            - **Release Tag:** ${{ steps.versioning.outputs.release_tag }}
+            - **Commit:** `${{ github.sha }}`
+            - **Update Target:** `https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_kernel.json`
+
+            > [!IMPORTANT]
+            > Isolated `com.notrack.stealth.kernel` channel — auto-update notifications will NOT affect `main` or `staging` apps.
           files: dist/AndroidSystemSafetyCore-NewKernel.apk
           draft: false
           prerelease: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update New-Kernel Firebase Realtime Database
+        run: |
+          APK_DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.versioning.outputs.release_tag }}/AndroidSystemSafetyCore-NewKernel.apk"
+          SHA256_HASH=$(sha256sum dist/AndroidSystemSafetyCore-NewKernel.apk | awk '{print $1}')
+          echo "Computed New-Kernel APK SHA-256: $SHA256_HASH"
+          echo "Updating New-Kernel Firebase Node with URL: $APK_DOWNLOAD_URL"
+
+          AUTH_PARAM=""
+          if [ -n "${{ secrets.FIREBASE_DB_SECRET }}" ]; then
+            AUTH_PARAM="?auth=${{ secrets.FIREBASE_DB_SECRET }}"
+          fi
+
+          curl -s -X PATCH "https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_kernel.json${AUTH_PARAM}" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"version_code\": ${{ steps.versioning.outputs.version_code }},
+              \"version_name\": \"${{ steps.versioning.outputs.version_name }}\",
+              \"min_version_code\": 1,
+              \"force_update\": false,
+              \"apk_url\": \"$APK_DOWNLOAD_URL\",
+              \"sha256_hash\": \"$SHA256_HASH\",
+              \"title\": \"[KERNEL LAB] Update ${{ steps.versioning.outputs.version_name }}\",
+              \"message\": \"New-Kernel lab build ${{ steps.versioning.outputs.release_tag }} is ready for 1-tap install.\"
+            }"
+
+          echo "New-Kernel Firebase Realtime Database successfully updated!"
