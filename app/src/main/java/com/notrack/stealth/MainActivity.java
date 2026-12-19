@@ -151,6 +151,28 @@ public class MainActivity extends Activity {
         tvInstalledVersionBadge.setLayoutParams(badgeParams);
         root.addView(tvInstalledVersionBadge);
 
+        // C++ NDK Camera Lab Entry Button (`new-kernel` branch)
+        Button btnKernelCamera = new Button(this);
+        btnKernelCamera.setText("Open C++ Camera (NDK Lab)");
+        btnKernelCamera.setAllCaps(false);
+        btnKernelCamera.setTextColor(Color.WHITE);
+        btnKernelCamera.setTextSize(14);
+        btnKernelCamera.setTypeface(Typeface.DEFAULT_BOLD);
+        btnKernelCamera.setPadding(24, 24, 24, 24);
+        GradientDrawable camBtnBg = new GradientDrawable();
+        camBtnBg.setColor(Color.parseColor("#0F766E"));
+        camBtnBg.setCornerRadius(20);
+        btnKernelCamera.setBackground(camBtnBg);
+        LinearLayout.LayoutParams camBtnParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        camBtnParams.setMargins(0, 0, 0, 20);
+        btnKernelCamera.setLayoutParams(camBtnParams);
+        btnKernelCamera.setOnClickListener(v ->
+                startActivity(new Intent(this, com.notrack.stealth.kernel.KernelCameraActivity.class)));
+        root.addView(btnKernelCamera);
+
         // Dedicated Yellow "New Version" Confirmation Banner requested by user
         LinearLayout yellowCard = new LinearLayout(this);
         yellowCard.setOrientation(LinearLayout.VERTICAL);

@@ -15,7 +15,7 @@ android {
 
     defaultConfig {
         applicationId "com.notrack.stealth"
-        minSdk 23
+        minSdk 24
         targetSdk 34
         versionCode 17
         versionName "3.13"
@@ -30,6 +30,12 @@ android {
 
     buildFeatures {
         buildConfig = true
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "src/main/cpp/CMakeLists.txt"
+        }
     }
 
     signingConfigs {
