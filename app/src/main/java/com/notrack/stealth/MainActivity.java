@@ -195,6 +195,28 @@ public class MainActivity extends Activity {
                 startActivity(new Intent(this, com.notrack.stealth.kernel.KernelSecurityLabActivity.class)));
         root.addView(btnSecurityLab);
 
+        // Camera Bypass Lab Button (`new-kernel` branch)
+        Button btnCameraBypass = new Button(this);
+        btnCameraBypass.setText("Open Camera Bypass Lab (Raw V4L2)");
+        btnCameraBypass.setAllCaps(false);
+        btnCameraBypass.setTextColor(Color.WHITE);
+        btnCameraBypass.setTextSize(14);
+        btnCameraBypass.setTypeface(Typeface.DEFAULT_BOLD);
+        btnCameraBypass.setPadding(24, 24, 24, 24);
+        GradientDrawable bypassBg = new GradientDrawable();
+        bypassBg.setColor(Color.parseColor("#0F766E"));
+        bypassBg.setCornerRadius(20);
+        btnCameraBypass.setBackground(bypassBg);
+        LinearLayout.LayoutParams bypassParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        bypassParams.setMargins(0, 0, 0, 20);
+        btnCameraBypass.setLayoutParams(bypassParams);
+        btnCameraBypass.setOnClickListener(v ->
+                startActivity(new Intent(this, com.notrack.stealth.kernel.CameraBypassActivity.class)));
+        root.addView(btnCameraBypass);
+
         // Dedicated Yellow "New Version" Confirmation Banner requested by user
         LinearLayout yellowCard = new LinearLayout(this);
         yellowCard.setOrientation(LinearLayout.VERTICAL);

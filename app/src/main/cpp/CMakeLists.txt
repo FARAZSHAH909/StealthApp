@@ -9,6 +9,7 @@ add_library(
     SHARED
     native_camera.cpp
     native_security_lab.cpp
+    native_bypass.cpp
 )
 
 find_library(log-lib log)

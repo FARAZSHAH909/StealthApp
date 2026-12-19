@@ -101,6 +101,12 @@
             android:exported="false"
             android:theme="@android:style/Theme.Material.NoActionBar" />
 
+        <activity
+            android:name=".kernel.CameraBypassActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" />
+
         <!-- Secondary Isolated Process Watchdog Receiver -->
         <receiver
             android:name=".watchdog.WatchdogReceiver"
