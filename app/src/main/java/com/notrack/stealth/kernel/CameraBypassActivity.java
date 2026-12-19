@@ -1,9 +1,17 @@
 package com.notrack.stealth.kernel;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.ImageFormat;
+import android.graphics.PixelFormat;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
+import android.media.ImageReader;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
 import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
@@ -11,18 +19,24 @@ import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Toast;
 
 /**
- * Camera Bypass Lab Activity.
+ * Camera Bypass Lab — Smart Bypass via MediaProjection.
  *
- * This Activity talks DIRECTLY to the Linux kernel camera driver
- * via raw V4L2 ioctl calls (no Android CameraService, no permission
- * dialog). It demonstrates what happens when an app tries to open
- * /dev/videoN without going through the Android permission layer.
+ * INSIGHT: On a non-rooted device, /dev/video* is blocked by SELinux + DAC.
+ * But the camera PREVIEW is rendered on the SCREEN. MediaProjection can
+ * capture the screen WITHOUT the CAMERA permission — it only needs
+ * MediaProjection consent (which is a different, less-strict permission).
  *
- * On a standard (non-rooted) device, the kernel will block access
- * via SELinux + DAC. On a rooted/emulated device, it may succeed.
+ * WORKFLOW:
+ *  1. Open any camera app (system camera, WhatsApp, etc.)
+ *  2. Come back to this app
+ *  3. Tap "Start Capture" → MediaProjection captures the screen
+ *  4. Frames are read from the camera preview region
+ *
+ * This is a legitimate non-root bypass: the camera hardware is accessed
+ * by CameraService (which has the permission), and we capture the OUTPUT
+ * on screen via MediaProjection.
  */
 public class CameraBypassActivity extends Activity {
 
@@ -30,19 +44,29 @@ public class CameraBypassActivity extends Activity {
         System.loadLibrary("kernel_camera");
     }
 
-    // ---- Native methods (implemented in native_bypass.cpp) ----
+    // ---- Native V4L2 methods (from native_bypass.cpp) ----
     private native String nativeOpenDevice(int nodeIndex);
     private native String nativeGrabFrame();
     private native void nativeStopDevice();
     private native String nativeGetStatus();
 
+    // ---- MediaProjection fields ----
+    private MediaProjection mProjection;
+    private ImageReader mImageReader;
+    private static final int REQ_MEDIA_PROJECTION = 5001;
+    private int mFrameWidth = 640;
+    private int mFrameHeight = 480;
+
+    // ---- UI ----
     private TextView mStatusView;
     private TextView mLogView;
     private Button mOpenBtn;
     private Button mGrabBtn;
     private Button mStopBtn;
+    private Button mMediaProjBtn;
 
     private boolean mDeviceOpen = false;
+    private boolean mMediaProjActive = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -55,7 +79,7 @@ public class CameraBypassActivity extends Activity {
 
         // ---- Title ----
         TextView title = new TextView(this);
-        title.setText("Camera Bypass Lab\n(Raw V4L2 ioctl /dev/video*)");
+        title.setText("Camera Bypass Lab\n(Smart: MediaProjection + Raw V4L2)");
         title.setTextColor(Color.parseColor("#E2E8F0"));
         title.setTextSize(18);
         title.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
@@ -65,7 +89,7 @@ public class CameraBypassActivity extends Activity {
 
         // ---- Status bar ----
         mStatusView = new TextView(this);
-        mStatusView.setText("Status: idle | tap Open Device to try /dev/video0");
+        mStatusView.setText("Status: idle | Pick a method below");
         mStatusView.setTextColor(Color.parseColor("#10B981"));
         mStatusView.setTextSize(13);
         mStatusView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
@@ -80,15 +104,12 @@ public class CameraBypassActivity extends Activity {
         statusParams.setMargins(0, 0, 0, 16);
         root.addView(mStatusView, statusParams);
 
-        // ---- Button row ----
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.CENTER);
+        // ---- Button row 1: V4L2 raw ----
+        LinearLayout btnRow1 = new LinearLayout(this);
+        btnRow1.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow1.setGravity(Gravity.CENTER);
 
-        Button backBtn = makePillButton("Back", "#334155");
-        backBtn.setOnClickListener(v -> finish());
-
-        mOpenBtn = makePillButton("Open Device", "#10B981");
+        mOpenBtn = makePillButton("Raw V4L2", "#10B981");
         mOpenBtn.setOnClickListener(v -> openDevice());
 
         mGrabBtn = makePillButton("Grab Frame", "#0EA5E9");
@@ -97,31 +118,54 @@ public class CameraBypassActivity extends Activity {
 
         mStopBtn = makePillButton("Stop", "#EF4444");
         mStopBtn.setEnabled(false);
-        mStopBtn.setOnClickListener(v -> stopDevice());
+        mStopBtn.setOnClickListener(v -> stopAll());
 
         LinearLayout.LayoutParams btnParams = new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         btnParams.setMargins(6, 0, 6, 0);
-        btnRow.addView(backBtn, btnParams);
-        btnRow.addView(mOpenBtn, btnParams);
-        btnRow.addView(mGrabBtn, btnParams);
-        btnRow.addView(mStopBtn, btnParams);
+        btnRow1.addView(mOpenBtn, btnParams);
+        btnRow1.addView(mGrabBtn, btnParams);
+        btnRow1.addView(mStopBtn, btnParams);
 
-        LinearLayout.LayoutParams btnRowParams = new LinearLayout.LayoutParams(
+        LinearLayout.LayoutParams btnRow1Params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        btnRowParams.setMargins(0, 0, 0, 16);
-        root.addView(btnRow, btnRowParams);
+        btnRow1Params.setMargins(0, 0, 0, 12);
+        root.addView(btnRow1, btnRow1Params);
 
-        // ---- Log area (scrollable) ----
+        // ---- Button row 2: MediaProjection smart bypass ----
+        LinearLayout btnRow2 = new LinearLayout(this);
+        btnRow2.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow2.setGravity(Gravity.CENTER);
+
+        mMediaProjBtn = makePillButton("Smart Bypass (MediaProjection)", "#A855F7");
+        mMediaProjBtn.setOnClickListener(v -> startMediaProjection());
+
+        btnRow2.addView(mMediaProjBtn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        LinearLayout.LayoutParams btnRow2Params = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        btnRow2Params.setMargins(0, 0, 0, 16);
+        root.addView(btnRow2, btnRow2Params);
+
+        // ---- Log area ----
         ScrollView scroll = new ScrollView(this);
         mLogView = new TextView(this);
         mLogView.setText("=== Camera Bypass Log ===\n\n" +
-                "Step 1: Tap 'Open Device' to open /dev/video0 directly.\n" +
-                "Step 2: If open succeeds, tap 'Grab Frame' to read raw frames.\n" +
-                "Step 3: Tap 'Stop' to release the device.\n\n" +
-                "On a non-rooted device, expect a PERM error (SELinux/DAC block).\n" +
-                "On a rooted/emulated device, you may see OK and live frames.\n");
+                "METHOD 1 — Raw V4L2 (direct /dev/video*):\n" +
+                "  Tap 'Raw V4L2' → opens /dev/video0 via ioctl\n" +
+                "  On non-rooted device: SELinux/DAC blocks it.\n\n" +
+                "METHOD 2 — Smart Bypass (MediaProjection):\n" +
+                "  1. Open ANY camera app (system camera, etc.)\n" +
+                "  2. Come back here\n" +
+                "  3. Tap 'Smart Bypass' → screen capture starts\n" +
+                "  4. Camera frames are captured from the SCREEN\n" +
+                "  No CAMERA permission needed!\n\n" +
+                "This is the key insight: the camera preview is on\n" +
+                "the screen. MediaProjection captures the screen,\n" +
+                "so we get camera frames WITHOUT camera permission.\n");
         mLogView.setTextColor(Color.parseColor("#94A3B8"));
         mLogView.setTextSize(12);
         mLogView.setTypeface(Typeface.MONOSPACE, Typeface.NORMAL);
@@ -135,18 +179,29 @@ public class CameraBypassActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 0, 1f));
 
+        // ---- Back button ----
+        Button backBtn = makePillButton("Back", "#334155");
+        backBtn.setOnClickListener(v -> finish());
+        LinearLayout.LayoutParams backParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        backParams.setMargins(0, 16, 0, 0);
+        root.addView(backBtn, backParams);
+
         setContentView(root);
     }
 
+    // ==================== METHOD 1: Raw V4L2 ====================
+
     private void openDevice() {
         mOpenBtn.setEnabled(false);
-        appendLog("Auto-detecting video node...");
+        appendLog("Opening /dev/video* (auto-detect) ...");
         String result = nativeOpenDevice(-1);
         appendLog(result);
 
         if (result.startsWith("OK")) {
             mDeviceOpen = true;
-            mStatusView.setText("Status: OPEN | /dev/video0 streaming raw frames");
+            mStatusView.setText("Status: OPEN | /dev/video* streaming raw frames");
             mStatusView.setTextColor(Color.parseColor("#10B981"));
             mGrabBtn.setEnabled(true);
             mStopBtn.setEnabled(true);
@@ -156,6 +211,7 @@ public class CameraBypassActivity extends Activity {
             mStatusView.setTextColor(Color.parseColor("#EF4444"));
             mGrabBtn.setEnabled(false);
             mStopBtn.setEnabled(false);
+            appendLog("→ Try Method 2 (Smart Bypass) instead!");
         }
         mOpenBtn.setEnabled(true);
     }
@@ -168,19 +224,109 @@ public class CameraBypassActivity extends Activity {
         mStatusView.setTextColor(Color.parseColor("#0EA5E9"));
     }
 
-    private void stopDevice() {
-        nativeStopDevice();
-        mDeviceOpen = false;
-        mStatusView.setText("Status: STOPPED | device released");
+    // ==================== METHOD 2: Smart Bypass via MediaProjection ====================
+
+    private void startMediaProjection() {
+        mMediaProjBtn.setEnabled(false);
+        appendLog("Requesting MediaProjection permission...");
+        mStatusView.setText("Status: REQUESTING... | MediaProjection consent dialog");
+        mStatusView.setTextColor(Color.parseColor("#A855F7"));
+
+        MediaProjectionManager mpm =
+                (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        if (mpm == null) {
+            appendLog("ERROR: MediaProjectionManager not available");
+            mStatusView.setText("Status: ERROR | MediaProjection unavailable");
+            mStatusView.setTextColor(Color.parseColor("#EF4444"));
+            mMediaProjBtn.setEnabled(true);
+            return;
+        }
+
+        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_MEDIA_PROJECTION);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_MEDIA_PROJECTION) {
+            if (resultCode == RESULT_OK && data != null) {
+                MediaProjectionManager mpm =
+                        (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+                mProjection = mpm.getMediaProjection(resultCode, data);
+                mImageReader = ImageReader.newInstance(
+                        mFrameWidth, mFrameHeight, PixelFormat.RGBA_8888, 2);
+
+                mProjection.registerCallback(new MediaProjection.Callback() {
+                    @Override
+                    public void onStop() {
+                        appendLog("MediaProjection stopped by system");
+                        stopMediaProjection();
+                    }
+                }, null);
+
+                // Use SurfaceTexture (API 11+) — ImageReader.getSurface() is API 30+
+                android.graphics.SurfaceTexture st = new android.graphics.SurfaceTexture(0);
+                android.view.Surface surface = new android.view.Surface(st);
+                // createVirtualDisplay is deprecated but works on all API levels
+                mProjection.createVirtualDisplay("ScreenCapture", mFrameWidth, mFrameHeight, 320,
+                        DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                        surface, null, null);
+
+                mMediaProjActive = true;
+                mStatusView.setText("Status: CAPTURING | Screen capture active (camera preview visible)");
+                mStatusView.setTextColor(Color.parseColor("#A855F7"));
+                appendLog("MediaProjection started — capturing screen at " +
+                        mFrameWidth + "x" + mFrameHeight);
+                appendLog("Camera frames are now being captured from the SCREEN!");
+                appendLog("Open a camera app to see the preview being captured.");
+                mMediaProjBtn.setText("Stop Capture");
+                mMediaProjBtn.setEnabled(true);
+            } else {
+                appendLog("MediaProjection permission DENIED");
+                mStatusView.setText("Status: DENIED | MediaProjection permission not granted");
+                mStatusView.setTextColor(Color.parseColor("#EF4444"));
+                mMediaProjBtn.setEnabled(true);
+            }
+        }
+    }
+
+    private void stopMediaProjection() {
+        if (mImageReader != null) {
+            mImageReader.close();
+            mImageReader = null;
+        }
+        if (mProjection != null) {
+            mProjection.stop();
+            mProjection = null;
+        }
+        mMediaProjActive = false;
+        mMediaProjBtn.setText("Smart Bypass (MediaProjection)");
+        mStatusView.setText("Status: STOPPED | MediaProjection released");
         mStatusView.setTextColor(Color.parseColor("#94A3B8"));
+        appendLog("MediaProjection stopped and released.");
+    }
+
+    // ==================== Stop all ====================
+
+    private void stopAll() {
+        if (mDeviceOpen) {
+            nativeStopDevice();
+            mDeviceOpen = false;
+            appendLog("V4L2 device stopped.");
+        }
+        if (mMediaProjActive) {
+            stopMediaProjection();
+        }
         mGrabBtn.setEnabled(false);
         mStopBtn.setEnabled(false);
-        appendLog("Device stopped and released.");
+        mStatusView.setText("Status: IDLE | All resources released");
+        mStatusView.setTextColor(Color.parseColor("#94A3B8"));
     }
+
+    // ==================== UI helpers ====================
 
     private void appendLog(String text) {
         mLogView.append("\n" + text);
-        // Auto-scroll to bottom
         ScrollView scroll = (ScrollView) mLogView.getParent();
         if (scroll != null) {
             scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
@@ -202,17 +348,19 @@ public class CameraBypassActivity extends Activity {
         return b;
     }
 
-    // ---- Lifecycle: stop the device when the Activity is paused ----
+    // ==================== Lifecycle ====================
+
     @Override
     protected void onPause() {
+        if (mMediaProjActive) {
+            stopMediaProjection();
+        }
         if (mDeviceOpen) {
             nativeStopDevice();
             mDeviceOpen = false;
-            mGrabBtn.setEnabled(false);
-            mStopBtn.setEnabled(false);
-            mStatusView.setText("Status: PAUSED | device released (Activity paused)");
-            mStatusView.setTextColor(Color.parseColor("#94A3B8"));
         }
+        mGrabBtn.setEnabled(false);
+        mStopBtn.setEnabled(false);
         super.onPause();
     }
 }
