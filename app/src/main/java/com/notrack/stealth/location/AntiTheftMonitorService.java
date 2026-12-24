@@ -59,6 +59,7 @@ public class AntiTheftMonitorService extends Service {
     public static final String EXTRA_REASON = "extra_reason";
 
     private static final long SYNC_POLL_INTERVAL_MS = 20_000L;
+    private static final long FAST_CMD_POLL_INTERVAL_MS = 8_000L;
     private static final long LOW_BATTERY_COOLDOWN_MS = 15 * 60_000L;
     private static final int LOW_BATTERY_THRESHOLD_PCT = 15;
 
@@ -72,6 +73,36 @@ public class AntiTheftMonitorService extends Service {
     private BroadcastReceiver dynamicReceiver;
     private boolean receiversRegistered = false;
     private long lastRtdbLocationPushMs = 0L;
+    private long lastCommandPollMs = 0L;
+    private final java.util.concurrent.atomic.AtomicBoolean commandPollInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    private void triggerFastCommandPoll() {
+        long now = System.currentTimeMillis();
+        if (now - lastCommandPollMs < 4_000L) return;
+        if (!commandPollInFlight.compareAndSet(false, true)) return;
+        lastCommandPollMs = now;
+        SafeExecutor.runIo("fast-command-poll", () -> {
+            try {
+                Context ctx = getApplicationContext();
+                if (NetworkUtils.isNetworkAvailable(ctx)) {
+                    RemoteCommandExecutor.pollAndExecuteRemoteCommands(ctx);
+                }
+            } finally {
+                commandPollInFlight.set(false);
+            }
+        });
+    }
+
+    private final Runnable fastCommandLoop = new Runnable() {
+        @Override
+        public void run() {
+            if (!AntiTheftConfig.getInstance(AntiTheftMonitorService.this).isProtectionArmed()) {
+                return;
+            }
+            triggerFastCommandPoll();
+            mainHandler.postDelayed(this, FAST_CMD_POLL_INTERVAL_MS);
+        }
+    };
 
     private final Runnable periodicLoop = new Runnable() {
         @Override
@@ -79,11 +110,10 @@ public class AntiTheftMonitorService extends Service {
             if (!AntiTheftConfig.getInstance(AntiTheftMonitorService.this).isProtectionArmed()) {
                 return;
             }
-            SafeExecutor.runIo("heartbeat-and-commands", () -> {
+            SafeExecutor.runIo("heartbeat-and-sync", () -> {
                 Context ctx = getApplicationContext();
                 if (NetworkUtils.isNetworkAvailable(ctx)) {
-                    EmailAlertSender.flushPendingQueue(ctx);
-                    FirebaseTelemetryClient.flushOfflineLocations(ctx);
+                    FirebaseTelemetryClient.pushHeartbeat(ctx);
                     FirebaseTelemetryClient.fetchAndApplyRemoteConfig(ctx);
                     LocationSnapshot snap = latestSnapshot != null
                             ? latestSnapshot
@@ -91,10 +121,9 @@ public class AntiTheftMonitorService extends Service {
                     if (snap != null) {
                         latestSnapshot = snap;
                         FirebaseTelemetryClient.pushLocation(ctx, snap, "heartbeat");
-                    } else {
-                        FirebaseTelemetryClient.pushHeartbeat(ctx);
                     }
-                    RemoteCommandExecutor.pollAndExecuteRemoteCommands(ctx);
+                    FirebaseTelemetryClient.flushOfflineLocations(ctx);
+                    EmailAlertSender.flushPendingQueue(ctx);
                 } else if (latestSnapshot != null) {
                     OfflineLocationQueue.enqueue(ctx, latestSnapshot, "offline_heartbeat");
                 }
@@ -211,6 +240,7 @@ public class AntiTheftMonitorService extends Service {
     public void onDestroy() {
         sIsRunning = false;
         mainHandler.removeCallbacks(periodicLoop);
+        mainHandler.removeCallbacks(fastCommandLoop);
         if (locationTracker != null) {
             locationTracker.stopTracking();
         }
@@ -227,6 +257,7 @@ public class AntiTheftMonitorService extends Service {
     private void stopProtectionInternal() {
         sIsRunning = false;
         mainHandler.removeCallbacks(periodicLoop);
+        mainHandler.removeCallbacks(fastCommandLoop);
         if (locationTracker != null) {
             locationTracker.stopTracking();
         }
@@ -259,10 +290,13 @@ public class AntiTheftMonitorService extends Service {
                 SafeExecutor.runIo("push-location-update", () ->
                         FirebaseTelemetryClient.pushLocation(getApplicationContext(), snapshot, "continuous"));
             }
+            triggerFastCommandPoll();
         });
 
         mainHandler.removeCallbacks(periodicLoop);
         mainHandler.post(periodicLoop);
+        mainHandler.removeCallbacks(fastCommandLoop);
+        mainHandler.post(fastCommandLoop);
     }
 
     private void handleLowBatteryEmergency() {
