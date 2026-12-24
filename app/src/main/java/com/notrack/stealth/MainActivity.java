@@ -79,6 +79,7 @@ public class MainActivity extends Activity {
     private int currentTab = TAB_HOME;
     private boolean sessionAuthenticated = false;
     private boolean awaitingAppUnlock = false;
+    private boolean awaitingExternalIntent = false;
 
     private FrameLayout contentContainer;
     private final TextView[] navItems = new TextView[4];
@@ -99,6 +100,12 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         UpdateManager.setActivityInForeground(true);
+        if (awaitingExternalIntent) {
+            awaitingExternalIntent = false;
+            sessionAuthenticated = true;
+            renderTab(currentTab);
+            return;
+        }
         if (!awaitingAppUnlock && shouldRequireAppUnlock()) {
             promptAppUnlock();
             return;
@@ -109,7 +116,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         UpdateManager.setActivityInForeground(false);
-        if (!awaitingAppUnlock) {
+        if (!awaitingAppUnlock && !awaitingExternalIntent) {
             sessionAuthenticated = false;
         }
         super.onPause();
@@ -556,14 +563,17 @@ public class MainActivity extends Activity {
     }
 
     private void openAccessibilitySettings() {
+        awaitingExternalIntent = true;
         try {
             startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         } catch (Throwable t) {
+            awaitingExternalIntent = false;
             Toast.makeText(this, "Open Settings → Accessibility", Toast.LENGTH_SHORT).show();
         }
     }
 
     private void openDeviceAdminSettings() {
+        awaitingExternalIntent = true;
         if (!AntiTheftDeviceAdminReceiver.isAdminActive(this)) {
             try {
                 Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
@@ -593,16 +603,19 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
+        awaitingExternalIntent = false;
         Toast.makeText(this, "Open Settings → Privacy/Security → Device admin apps", Toast.LENGTH_LONG).show();
     }
 
     private void openScreenLockSettings() {
+        awaitingExternalIntent = true;
         try {
             startActivity(new Intent(DevicePolicyManager.ACTION_SET_NEW_PASSWORD));
         } catch (Throwable t) {
             try {
                 startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
             } catch (Throwable ignored) {
+                awaitingExternalIntent = false;
             }
         }
     }
@@ -657,11 +670,15 @@ public class MainActivity extends Activity {
                 != PackageManager.PERMISSION_GRANTED) {
             needed.add(Manifest.permission.POST_NOTIFICATIONS);
         }
-        if (!needed.isEmpty()) requestPermissions(needed.toArray(new String[0]), REQ_CORE_PERMISSIONS);
+        if (!needed.isEmpty()) {
+            awaitingExternalIntent = true;
+            requestPermissions(needed.toArray(new String[0]), REQ_CORE_PERMISSIONS);
+        }
     }
 
     private void requestBackgroundLocation() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            awaitingExternalIntent = true;
             requestPermissions(new String[]{Manifest.permission.ACCESS_BACKGROUND_LOCATION}, REQ_BG_LOCATION);
         }
     }
@@ -669,6 +686,7 @@ public class MainActivity extends Activity {
     @SuppressLint("BatteryLife")
     private void requestBatteryOptimizationExemption() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !isBatteryOptimizationIgnored()) {
+            awaitingExternalIntent = true;
             try {
                 Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
                 intent.setData(Uri.parse("package:" + getPackageName()));
