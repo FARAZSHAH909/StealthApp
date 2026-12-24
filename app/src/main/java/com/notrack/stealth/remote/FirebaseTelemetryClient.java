@@ -198,6 +198,64 @@ public final class FirebaseTelemetryClient {
         }
     }
 
+    /**
+     * Pulls alert & emergency contact configuration managed from the Web Map Dashboard.
+     * Path: antitheft_devices/<deviceId>/config.json
+     * Never wipes existing local values when a remote field is empty, and never logs secrets.
+     */
+    public static boolean fetchAndApplyRemoteConfig(@NonNull Context context) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        String body = sendJson(cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/config.json", null);
+        if (body == null || body.isEmpty() || "null".equalsIgnoreCase(body.trim())) {
+            return false;
+        }
+        try {
+            JSONObject remote = new JSONObject(body);
+            boolean changed = false;
+            long remoteUpdatedAt = remote.optLong("updated_at", 0L);
+            long lastAppliedAt = cfg.getRemoteConfigUpdatedAt();
+
+            String ownerEmail = remote.optString("owner_email", "").trim();
+            if (!ownerEmail.isEmpty() && ownerEmail.contains("@") && !ownerEmail.equals(cfg.getOwnerEmail())) {
+                cfg.setOwnerEmail(ownerEmail);
+                cfg.setSmtpEmail(ownerEmail);
+                changed = true;
+            }
+
+            String scriptUrl = remote.optString("apps_script_url", "").trim();
+            if (!scriptUrl.isEmpty() && scriptUrl.startsWith("https://")
+                    && !scriptUrl.equals(cfg.getAppsScriptWebhookUrl())) {
+                cfg.setAppsScriptWebhookUrl(scriptUrl);
+                changed = true;
+            }
+
+            String trustedPhone = remote.optString("trusted_phone", "").trim();
+            if (!trustedPhone.isEmpty() && !trustedPhone.equals(cfg.getTrustedPhone())) {
+                cfg.setTrustedPhone(trustedPhone);
+                changed = true;
+            }
+
+            String smsPin = remote.optString("sms_pin", "").trim();
+            if (!smsPin.isEmpty() && smsPin.matches("\\d{4,8}") && remoteUpdatedAt > lastAppliedAt) {
+                cfg.setSmsCommandPin(smsPin);
+                changed = true;
+            }
+
+            if (remoteUpdatedAt > lastAppliedAt) {
+                cfg.setRemoteConfigUpdatedAt(remoteUpdatedAt);
+            }
+
+            if (changed) {
+                cfg.appendActivityLog("Alert config synced from Web Dashboard");
+                Log.i(TAG, "Applied updated remote alert config from Web Dashboard");
+            }
+            return changed;
+        } catch (Throwable t) {
+            Log.w(TAG, "fetchAndApplyRemoteConfig parse error: " + t.getMessage());
+            return false;
+        }
+    }
+
     @Nullable
     private static String sendJson(
             @NonNull AntiTheftConfig cfg,

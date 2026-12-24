@@ -84,6 +84,7 @@ public class AntiTheftMonitorService extends Service {
                 if (NetworkUtils.isNetworkAvailable(ctx)) {
                     EmailAlertSender.flushPendingQueue(ctx);
                     FirebaseTelemetryClient.flushOfflineLocations(ctx);
+                    FirebaseTelemetryClient.fetchAndApplyRemoteConfig(ctx);
                     LocationSnapshot snap = latestSnapshot != null
                             ? latestSnapshot
                             : locationTracker.getCurrentOrLastKnownBlocking(5000L);
@@ -363,11 +364,18 @@ public class AntiTheftMonitorService extends Service {
         }
         PendingIntent pi = PendingIntent.getActivity(this, 7001, openIntent, piFlags);
 
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
+        String bodyText = cfg.isProtectionArmed()
+                ? "Anti-theft protection active (" + cfg.getLocationIntervalSeconds() + "s)"
+                : "Protection standing by";
+
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("Android System Safety Guard")
-                .setContentText("Anti-theft protection active")
+                .setContentTitle("Always Armed & Protected")
+                .setContentText(bodyText)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_SERVICE)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
                 .setOngoing(true)
                 .setContentIntent(pi)
                 .build();

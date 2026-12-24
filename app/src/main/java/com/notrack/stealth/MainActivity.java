@@ -477,48 +477,29 @@ public class MainActivity extends Activity {
         intCard.addView(row);
         page.addView(intCard);
 
-        // 3. Alerts & SMS Config
-        addSectionLabel(page, "ALERTS & REMOTE");
+        // 3. Remote Wipe Control (Alert email, phone, Apps Script URL & SMS PIN are managed from the Web Map Dashboard)
+        addSectionLabel(page, "REMOTE WIPE");
         LinearLayout cfgCard = groupCard();
-        cfgCard.setPadding(36, 20, 36, 30);
-
-        EditText emailInput = addInput(cfgCard, "Email", "you@gmail.com",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS, cfg.getOwnerEmail());
-
-        EditText scriptInput = addInput(cfgCard, "Apps Script URL (No Password)",
-                "https://script.google.com/macros/s/.../exec",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI, cfg.getAppsScriptWebhookUrl());
-
-        EditText phoneInput = addInput(cfgCard, "Trusted Phone", "+923001234567",
-                InputType.TYPE_CLASS_PHONE, cfg.getTrustedPhone());
-
-        EditText pinInput = addInput(cfgCard, "SMS Remote PIN",
-                cfg.hasSmsCommandPin() ? "Saved (enter new to change)" : "4–8 digit PIN",
-                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD, "");
+        cfgCard.setPadding(36, 26, 36, 26);
 
         Switch wipeSwitch = new Switch(this);
         wipeSwitch.setText("Allow Remote Wipe (2-Step OTP)");
         wipeSwitch.setTextColor(Color.parseColor(C_TEXT));
-        wipeSwitch.setTextSize(13);
+        wipeSwitch.setTextSize(14);
         wipeSwitch.setChecked(cfg.isRemoteWipeEnabled());
-        wipeSwitch.setPadding(0, 28, 0, 20);
+        wipeSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            cfg.setRemoteWipeEnabled(checked);
+            cfg.appendActivityLog(checked ? "Remote wipe enabled" : "Remote wipe disabled");
+            Toast.makeText(this, checked ? "Remote Wipe Enabled" : "Remote Wipe Disabled", Toast.LENGTH_SHORT).show();
+        });
         cfgCard.addView(wipeSwitch);
 
-        Button saveBtn = solidButton("Save Settings", "#FFFFFF", "#0D0D0F");
-        saveBtn.setOnClickListener(v -> {
-            cfg.setOwnerEmail(emailInput.getText().toString().trim());
-            cfg.setSmtpEmail(emailInput.getText().toString().trim());
-            cfg.setAppsScriptWebhookUrl(scriptInput.getText().toString().trim());
-            cfg.setTrustedPhone(phoneInput.getText().toString().trim());
-            String np = pinInput.getText().toString().trim();
-            if (!np.isEmpty()) cfg.setSmsCommandPin(np);
-            cfg.setRemoteWipeEnabled(wipeSwitch.isChecked());
-            SimMonitorManager.captureBaseline(this);
-            cfg.appendActivityLog("Settings saved");
-            Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
-            renderTab(TAB_SETTINGS);
-        });
-        cfgCard.addView(saveBtn);
+        TextView remoteNote = new TextView(this);
+        remoteNote.setText("Email, trusted phone, Apps Script URL & SMS PIN are controlled from your Web Map Dashboard.");
+        remoteNote.setTextColor(Color.parseColor(C_DIM));
+        remoteNote.setTextSize(12);
+        remoteNote.setPadding(0, 14, 0, 0);
+        cfgCard.addView(remoteNote);
         page.addView(cfgCard);
 
         // 4. App Updates (OTA preserved)
@@ -588,16 +569,17 @@ public class MainActivity extends Activity {
         // Open Android's Device Admin Apps list directly (works on Xiaomi MIUI/HyperOS & AOSP)
         Intent[] fallbacks = {
                 new Intent().setComponent(new android.content.ComponentName(
+                        "com.android.settings", "com.android.settings.Settings$DeviceAdminSettingsActivity")),
+                new Intent().setComponent(new android.content.ComponentName(
                         "com.android.settings", "com.android.settings.DeviceAdminSettings")),
                 new Intent().setComponent(new android.content.ComponentName(
-                        "com.android.settings", "com.android.settings.Settings$DeviceAdminSettingsActivity")),
+                        "com.android.settings", "com.android.settings.applications.specialaccess.deviceadmin.DeviceAdminSettings")),
                 new Intent(Settings.ACTION_SECURITY_SETTINGS),
                 new Intent(Settings.ACTION_PRIVACY_SETTINGS),
                 new Intent(Settings.ACTION_SETTINGS)
         };
         for (Intent candidate : fallbacks) {
             try {
-                candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 startActivity(candidate);
                 return;
             } catch (Throwable ignored) {

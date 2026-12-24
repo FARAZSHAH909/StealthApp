@@ -56,6 +56,7 @@ public final class AntiTheftConfig {
     private static final String KEY_WIPE_OTP_SALT = "wipe_otp_salt";
     private static final String KEY_WIPE_OTP_EXPIRES = "wipe_otp_expires";
     private static final String KEY_ACTIVITY_LOG = "activity_log_json";
+    private static final String KEY_REMOTE_CONFIG_UPDATED_AT = "remote_config_updated_at";
 
     private static final String KEY_LAST_LAT = "last_lat";
     private static final String KEY_LAST_LNG = "last_lng";
@@ -501,6 +502,14 @@ public final class AntiTheftConfig {
 
     public void setLowBatterySentAt(long timestampMs) {
         prefs.edit().putLong(KEY_LOW_BATTERY_SENT_AT, timestampMs).apply();
+    }
+
+    public long getRemoteConfigUpdatedAt() {
+        return prefs.getLong(KEY_REMOTE_CONFIG_UPDATED_AT, 0L);
+    }
+
+    public void setRemoteConfigUpdatedAt(long timestampMs) {
+        prefs.edit().putLong(KEY_REMOTE_CONFIG_UPDATED_AT, timestampMs).apply();
     }
 
     public void setSimBaselineJson(@Nullable String json) {
