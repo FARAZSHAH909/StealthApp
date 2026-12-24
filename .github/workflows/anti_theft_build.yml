@@ -1,0 +1,118 @@
+name: Anti-Theft Base Build & OTA Notification
+
+on:
+  push:
+    branches:
+      - anti-theft-base
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-antitheft-base-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+          cache: 'gradle'
+
+      - name: Grant execute permission for gradlew
+        run: chmod +x gradlew
+
+      - name: Run Unit Tests
+        run: ./gradlew testDebugUnitTest --no-daemon
+
+      - name: Determine Anti-Theft Base Version
+        id: versioning
+        run: |
+          FB_DATA=$(curl -s "https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_antitheft.json")
+          echo "Current Firebase Anti-Theft Base Data: $FB_DATA"
+
+          FB_VC=$(echo "$FB_DATA" | grep -o '"version_code":[0-9]*' | head -n1 | cut -d: -f2)
+          FB_VN=$(echo "$FB_DATA" | grep -o '"version_name":"[^"]*"' | head -n1 | cut -d'"' -f4)
+
+          GRADLE_VC=$(grep -m1 'versionCode' app/build.gradle | tr -cd '0-9')
+          GRADLE_VN=$(grep -m1 'versionName' app/build.gradle | cut -d '"' -f 2)
+
+          if [ -n "$FB_VC" ] && [ "$FB_VC" -ge "$GRADLE_VC" ]; then
+            NEW_VC=$((FB_VC + 1))
+          else
+            NEW_VC=$((GRADLE_VC + 1))
+          fi
+
+          BASE_VN="${FB_VN:-$GRADLE_VN}"
+          if [[ "$BASE_VN" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+            MAJOR="${BASH_REMATCH[1]}"
+            MINOR="${BASH_REMATCH[2]}"
+            NEW_VN="${MAJOR}.$((MINOR + 1))"
+          else
+            NEW_VN="1.1"
+          fi
+
+          sed -i "s/versionCode [0-9]*/versionCode $NEW_VC/" app/build.gradle
+          sed -i "s/versionName \"[^\"]*\"/versionName \"$NEW_VN\"/" app/build.gradle
+
+          TAG="v${NEW_VN}-antitheft-b${NEW_VC}"
+          echo "version_code=$NEW_VC" >> $GITHUB_OUTPUT
+          echo "version_name=$NEW_VN" >> $GITHUB_OUTPUT
+          echo "release_tag=$TAG" >> $GITHUB_OUTPUT
+
+      - name: Assemble Clean Base APK
+        run: ./gradlew assembleDebug --no-daemon --stacktrace
+
+      - name: Prepare APK Asset
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk dist/AntiTheftBase.apk
+          ls -lh dist/AntiTheftBase.apk
+
+      - name: Publish Anti-Theft Base Pre-Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.versioning.outputs.release_tag }}
+          name: "Anti-Theft Base Build ${{ steps.versioning.outputs.release_tag }}"
+          body: |
+            ## Clean Anti-Theft Base (`anti-theft-base`)
+            - **Version Name:** ${{ steps.versioning.outputs.version_name }}
+            - **Version Code:** ${{ steps.versioning.outputs.version_code }}
+            - **Package ID:** `com.notrack.stealth.antitheft`
+            - **Update Feed:** `https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_antitheft.json`
+          files: dist/AntiTheftBase.apk
+          draft: false
+          prerelease: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Update Anti-Theft Base Firebase Realtime Database
+        run: |
+          APK_DOWNLOAD_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.versioning.outputs.release_tag }}/AntiTheftBase.apk"
+          SHA256_HASH=$(sha256sum dist/AntiTheftBase.apk | awk '{print $1}')
+          echo "Computed SHA-256: $SHA256_HASH"
+
+          AUTH_PARAM=""
+          if [ -n "${{ secrets.FIREBASE_DB_SECRET }}" ]; then
+            AUTH_PARAM="?auth=${{ secrets.FIREBASE_DB_SECRET }}"
+          fi
+
+          curl -s -X PATCH "https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_antitheft.json${AUTH_PARAM}" \
+            -H "Content-Type: application/json" \
+            -d "{
+              \"version_code\": ${{ steps.versioning.outputs.version_code }},
+              \"version_name\": \"${{ steps.versioning.outputs.version_name }}\",
+              \"min_version_code\": 1,
+              \"force_update\": false,
+              \"apk_url\": \"$APK_DOWNLOAD_URL\",
+              \"sha256_hash\": \"$SHA256_HASH\",
+              \"title\": \"Anti-Theft Base v${{ steps.versioning.outputs.version_name }}\",
+              \"message\": \"New Anti-Theft Base build ${{ steps.versioning.outputs.release_tag }} is ready to install.\"
+            }"

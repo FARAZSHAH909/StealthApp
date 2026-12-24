@@ -1,29 +1,12 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Permissions -->
+    <!-- Minimal permissions strictly for OTA update notifications & 1-tap APK install -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
-    <uses-permission android:name="android.permission.READ_SMS" />
-    <uses-permission android:name="android.permission.READ_CONTACTS" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-    <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION" />
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:ignore="ScopedStorage" />
 
     <application
         android:name=".StealthApp"
@@ -36,67 +19,12 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
-            android:launchMode="singleInstance"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            android:theme="@android:style/Theme.Material.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!-- Notification Listener Service -->
-        <service
-            android:name=".StealthService"
-            android:exported="true"
-            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
-            <intent-filter>
-                <action android:name="android.service.notification.NotificationListenerService" />
-            </intent-filter>
-        </service>
-
-        <!-- Full Screen UI Hierarchy Accessibility Service -->
-        <service
-            android:name=".accessibility.FullScreenMonitorAccessibilityService"
-            android:exported="true"
-            android:label="@string/accessibility_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/accessibility_service_config" />
-        </service>
-
-        <!-- Secondary Isolated Process Watchdog Service -->
-        <service
-            android:name=".watchdog.WatchdogService"
-            android:process=":watchdog"
-            android:exported="false" />
-
-        <!-- WebRTC On-Demand Remote Live Screen Foreground Service -->
-        <service
-            android:name=".remote.RemoteScreenService"
-            android:exported="false"
-            android:foregroundServiceType="mediaProjection" />
-
-        <activity
-            android:name=".remote.ScreenCastPermissionActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:launchMode="singleTop"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
-
-        <!-- Secondary Isolated Process Watchdog Receiver -->
-        <receiver
-            android:name=".watchdog.WatchdogReceiver"
-            android:process=":watchdog"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.notrack.stealth.ACTION_WATCHDOG_PULSE" />
-            </intent-filter>
-        </receiver>
 
         <!-- Session-Based Package Installer Receiver -->
         <receiver
@@ -133,39 +61,13 @@
             </intent-filter>
         </receiver>
 
-        <!-- Background Location Foreground Service (Android 14+ Safe) -->
-        <service
-            android:name=".location.LocationForegroundService"
-            android:foregroundServiceType="location"
-            android:exported="false" />
-
-        <!-- 5-Minute Periodic Location Alarm Receiver -->
-        <receiver
-            android:name=".location.LocationAlarmReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.notrack.stealth.ACTION_LOCATION_TICK" />
-            </intent-filter>
-        </receiver>
-
-        <!-- 5-Minute Periodic MEGA Media & Documents Batch Receiver -->
-        <receiver
-            android:name=".backup.MediaBatchAlarmReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.notrack.stealth.ACTION_MEDIA_BATCH_TICK" />
-            </intent-filter>
-        </receiver>
-
-        <!-- Boot & Package Receiver -->
+        <!-- Boot & Package Replaced Receiver for Update Scheduling -->
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="android.intent.action.USER_PRESENT" />
                 <action android:name="com.notrack.stealth.ACTION_CHECK_UPDATE" />
             </intent-filter>
         </receiver>

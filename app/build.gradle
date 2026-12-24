@@ -2,30 +2,19 @@ plugins {
     id 'com.android.application'
 }
 
-def localProperties = new Properties()
-def localPropertiesFile = rootProject.file('local.properties')
-if (localPropertiesFile.exists()) {
-    localPropertiesFile.withInputStream { localProperties.load(it) }
-}
-def googleDriveApiKey = localProperties.getProperty('GOOGLE_DRIVE_API_KEY') ?: "AIzaSyAEqQ__xLk00sPeYC2tc4f8dvuP6wJ0JiQ"
-
 android {
     namespace 'com.notrack.stealth'
     compileSdk 34
 
     defaultConfig {
-        applicationId "com.notrack.stealth"
-        minSdk 23
+        applicationId "com.notrack.stealth.antitheft"
+        minSdk 24
         targetSdk 34
-        versionCode 17
-        versionName "3.13"
-        manifestPlaceholders = [appName: "Android System Safety Core"]
-        buildConfigField "String", "UPDATE_FEED_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update.json"'
-        buildConfigField "String", "ENVIRONMENT_NAME", '"Production"'
-        buildConfigField "String", "GOOGLE_DRIVE_API_KEY", "\"${googleDriveApiKey}\""
-        ndk {
-            abiFilters "arm64-v8a", "armeabi-v7a"
-        }
+        versionCode 1
+        versionName "1.0"
+        manifestPlaceholders = [appName: "Anti-Theft Base"]
+        buildConfigField "String", "UPDATE_FEED_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_antitheft.json"'
+        buildConfigField "String", "ENVIRONMENT_NAME", '"AntiTheftBase"'
     }
 
     buildFeatures {
@@ -41,41 +30,21 @@ android {
             v1SigningEnabled true
             v2SigningEnabled true
         }
-        release {
-            def keystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
-            storeFile keystorePath ? file(keystorePath) : file('debug.keystore')
-            storePassword System.getenv("RELEASE_KEYSTORE_PASSWORD") ?: 'android'
-            keyAlias System.getenv("RELEASE_KEY_ALIAS") ?: 'androiddebugkey'
-            keyPassword System.getenv("RELEASE_KEY_PASSWORD") ?: 'android'
-            v1SigningEnabled true
-            v2SigningEnabled true
-        }
     }
 
     buildTypes {
         debug {
             signingConfig signingConfigs.permanentSigner
-            manifestPlaceholders = [appName: "Android System Safety Core"]
-            buildConfigField "String", "UPDATE_FEED_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update.json"'
-            buildConfigField "String", "ENVIRONMENT_NAME", '"Production"'
-        }
-        staging {
-            initWith debug
-            matchingFallbacks = ['debug']
-            signingConfig signingConfigs.permanentSigner
-            applicationIdSuffix ".staging"
-            versionNameSuffix "-staging"
-            manifestPlaceholders = [appName: "Safety Core (Staging)"]
-            buildConfigField "String", "UPDATE_FEED_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_staging.json"'
-            buildConfigField "String", "ENVIRONMENT_NAME", '"Staging"'
+            manifestPlaceholders = [appName: "Anti-Theft Base"]
+            buildConfigField "String", "UPDATE_FEED_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_antitheft.json"'
+            buildConfigField "String", "ENVIRONMENT_NAME", '"AntiTheftBase"'
         }
         release {
-            signingConfig signingConfigs.release
-            minifyEnabled true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            manifestPlaceholders = [appName: "Android System Safety Core"]
-            buildConfigField "String", "UPDATE_FEED_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update.json"'
-            buildConfigField "String", "ENVIRONMENT_NAME", '"Production"'
+            signingConfig signingConfigs.permanentSigner
+            minifyEnabled false
+            manifestPlaceholders = [appName: "Anti-Theft Base"]
+            buildConfigField "String", "UPDATE_FEED_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_antitheft.json"'
+            buildConfigField "String", "ENVIRONMENT_NAME", '"AntiTheftBase"'
         }
     }
 
@@ -97,28 +66,7 @@ android {
 dependencies {
     implementation libs.appcompat
     implementation libs.material
-
-    // Room Database
-    implementation libs.room.runtime
-    annotationProcessor libs.room.compiler
-
-    // SQLCipher Local DB Encryption
-    implementation libs.sqlcipher
-    implementation libs.sqlite
-
-    // WorkManager
     implementation libs.work.runtime
-
-    // Biometrics
-    implementation libs.biometric
-
-    // WebRTC for real-time low-latency remote screen streaming
-    implementation libs.stream.webrtc
-
-    // Firebase Auth & Realtime Database & Firestore
-    implementation libs.firebase.auth
-    implementation libs.firebase.database
-    implementation libs.firebase.firestore
 
     testImplementation libs.junit
     androidTestImplementation libs.espresso.core
