@@ -565,16 +565,35 @@ public class MainActivity extends Activity {
 
     private void openDeviceAdminSettings() {
         if (!AntiTheftDeviceAdminReceiver.isAdminActive(this)) {
-            Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
-            intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, AntiTheftDeviceAdminReceiver.getComponentName(this));
-            intent.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, getString(R.string.device_admin_description));
-            startActivityForResult(intent, REQ_DEVICE_ADMIN);
-        } else {
             try {
-                startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+                Intent intent = new Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN);
+                intent.putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, AntiTheftDeviceAdminReceiver.getComponentName(this));
+                intent.putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, getString(R.string.device_admin_description));
+                startActivityForResult(intent, REQ_DEVICE_ADMIN);
+                return;
             } catch (Throwable ignored) {
             }
         }
+
+        // Open Android's Device Admin Apps list directly (works on Xiaomi MIUI/HyperOS & AOSP)
+        Intent[] fallbacks = {
+                new Intent().setComponent(new android.content.ComponentName(
+                        "com.android.settings", "com.android.settings.DeviceAdminSettings")),
+                new Intent().setComponent(new android.content.ComponentName(
+                        "com.android.settings", "com.android.settings.Settings$DeviceAdminSettingsActivity")),
+                new Intent(Settings.ACTION_SECURITY_SETTINGS),
+                new Intent(Settings.ACTION_PRIVACY_SETTINGS),
+                new Intent(Settings.ACTION_SETTINGS)
+        };
+        for (Intent candidate : fallbacks) {
+            try {
+                candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(candidate);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        Toast.makeText(this, "Open Settings → Privacy/Security → Device admin apps", Toast.LENGTH_LONG).show();
     }
 
     private void openScreenLockSettings() {
@@ -741,7 +760,15 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(36, 30, 32, 30);
+        row.setPadding(40, 34, 34, 34);
+        row.setClickable(true);
+        row.setFocusable(true);
+        try {
+            android.util.TypedValue outValue = new android.util.TypedValue();
+            getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outValue, true);
+            row.setBackgroundResource(outValue.resourceId);
+        } catch (Throwable ignored) {
+        }
         row.setOnClickListener(onClick);
 
         TextView t = new TextView(this);
