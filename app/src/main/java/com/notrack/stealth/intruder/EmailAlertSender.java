@@ -1,6 +1,7 @@
 package com.notrack.stealth.intruder;
 
 import android.content.Context;
+import android.util.Base64;
 import android.util.Log;
 
 import androidx.annotation.NonNull;
@@ -11,14 +12,21 @@ import com.notrack.stealth.core.NetworkUtils;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 
 import javax.activation.DataHandler;
@@ -35,9 +43,11 @@ import javax.mail.internet.MimeMessage;
 import javax.mail.internet.MimeMultipart;
 
 /**
- * Free Gmail SMTP alert dispatcher with persistent disk retry queue.
- * Sends intruder photos, MP4 video, noise-suppressed audio clips, SIM alerts,
- * and low-battery location warnings using a free Gmail App Password over TLS (port 465).
+ * Free alert email dispatcher with persistent offline disk retry queue.
+ *
+ * Priority 1 (Passwordless, Recommended): Google Apps Script Web App HTTPS relay.
+ *   Requires zero Google App Password or 2FA secrets inside the app.
+ * Priority 2 (Optional fallback): Direct Gmail SMTP over TLS (port 465).
  */
 public final class EmailAlertSender {
 
@@ -45,7 +55,7 @@ public final class EmailAlertSender {
     private static final String SMTP_HOST = "smtp.gmail.com";
     private static final String SMTP_PORT = "465";
     private static final String QUEUE_DIR_NAME = "pending_alerts";
-    private static final long MAX_TOTAL_ATTACHMENT_BYTES = 20L * 1024L * 1024L;
+    private static final long MAX_TOTAL_ATTACHMENT_BYTES = 18L * 1024L * 1024L;
 
     private EmailAlertSender() {
     }
@@ -62,11 +72,11 @@ public final class EmailAlertSender {
 
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
         if (!cfg.isEmailConfigured()) {
-            Log.w(TAG, "Gmail SMTP not configured; alert skipped: " + subject);
+            Log.w(TAG, "Email delivery not configured (set Apps Script URL or SMTP); skipping: " + subject);
             return;
         }
 
-        if (!NetworkUtils.isNetworkAvailable(context) || !sendViaGmailSmtp(cfg, subject, body, attachments)) {
+        if (!NetworkUtils.isNetworkAvailable(context) || !dispatchBestChannel(cfg, subject, body, attachments)) {
             queueToDisk(context, subject, body, attachments);
         }
     }
@@ -97,13 +107,101 @@ public final class EmailAlertSender {
                         }
                     }
                 }
-                if (sendViaGmailSmtp(cfg, subject, body, attachFiles)) {
+                if (dispatchBestChannel(cfg, subject, body, attachFiles)) {
                     qFile.delete();
+                    cfg.appendActivityLog("Queued alert delivered: " + subject);
                     Log.i(TAG, "Flushed queued email alert: " + subject);
                 }
             } catch (Throwable t) {
                 Log.w(TAG, "Failed flushing queued alert " + qFile.getName() + ": " + t.getMessage());
             }
+        }
+    }
+
+    private static boolean dispatchBestChannel(
+            @NonNull AntiTheftConfig cfg,
+            @NonNull String subject,
+            @NonNull String body,
+            @NonNull List<File> attachments) {
+        if (cfg.isAppsScriptConfigured()) {
+            if (sendViaAppsScript(cfg, subject, body, attachments)) {
+                return true;
+            }
+        }
+        if (!cfg.getSmtpAppPassword().isEmpty()) {
+            return sendViaGmailSmtp(cfg, subject, body, attachments);
+        }
+        return false;
+    }
+
+    /**
+     * Passwordless delivery through the user's free Google Apps Script Web App.
+     */
+    static boolean sendViaAppsScript(
+            @NonNull AntiTheftConfig cfg,
+            @NonNull String subject,
+            @NonNull String body,
+            @NonNull List<File> attachments) {
+        HttpURLConnection conn = null;
+        try {
+            String webhookUrl = cfg.getAppsScriptWebhookUrl();
+            if (!webhookUrl.startsWith("https://")) {
+                Log.e(TAG, "Rejected non-HTTPS Apps Script webhook URL");
+                return false;
+            }
+
+            JSONObject payload = new JSONObject();
+            payload.put("to", cfg.getOwnerEmail());
+            payload.put("subject", subject);
+            payload.put("body", body);
+
+            JSONArray arr = new JSONArray();
+            long attachedBytes = 0L;
+            for (File f : attachments) {
+                if (f == null || !f.exists() || f.length() == 0) continue;
+                if (attachedBytes + f.length() > MAX_TOTAL_ATTACHMENT_BYTES) {
+                    Log.w(TAG, "Skipping attachment exceeding size cap: " + f.getName());
+                    continue;
+                }
+                byte[] bytes = readFileBytes(f);
+                JSONObject att = new JSONObject();
+                att.put("name", f.getName());
+                att.put("mimeType", guessMimeType(f.getName()));
+                att.put("base64", Base64.encodeToString(bytes, Base64.NO_WRAP));
+                arr.put(att);
+                attachedBytes += bytes.length;
+            }
+            payload.put("attachments", arr);
+
+            conn = (HttpURLConnection) new URL(webhookUrl).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setInstanceFollowRedirects(true);
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(35_000);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+
+            byte[] outBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(outBytes);
+                os.flush();
+            }
+
+            int code = conn.getResponseCode();
+            InputStream is = code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream();
+            String resp = is != null ? readStream(is) : "";
+            boolean ok = code >= 200 && code < 300 && !resp.contains("\"ok\":false");
+            if (ok) {
+                Log.i(TAG, "Alert delivered passwordlessly via Google Apps Script: " + subject);
+            } else {
+                Log.w(TAG, "Apps Script HTTP " + code + ": " + resp);
+            }
+            return ok;
+        } catch (Throwable t) {
+            Log.e(TAG, "Apps Script relay failed: " + t.getMessage(), t);
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 
@@ -149,7 +247,6 @@ public final class EmailAlertSender {
             for (File f : attachments) {
                 if (f == null || !f.exists() || f.length() == 0) continue;
                 if (attachedBytes + f.length() > MAX_TOTAL_ATTACHMENT_BYTES) {
-                    Log.w(TAG, "Skipping attachment due to 20MB safety cap: " + f.getName());
                     continue;
                 }
                 MimeBodyPart attachPart = new MimeBodyPart();
@@ -167,6 +264,14 @@ public final class EmailAlertSender {
             Log.e(TAG, "Gmail SMTP delivery failed: " + t.getMessage(), t);
             return false;
         }
+    }
+
+    private static String guessMimeType(String name) {
+        String lower = name.toLowerCase(Locale.US);
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".mp4")) return "video/mp4";
+        if (lower.endsWith(".wav")) return "audio/wav";
+        return "application/octet-stream";
     }
 
     private static void queueToDisk(
@@ -201,15 +306,30 @@ public final class EmailAlertSender {
         }
     }
 
-    private static String readFileString(File file) throws Exception {
+    private static byte[] readFileBytes(File file) throws Exception {
         try (FileInputStream fis = new FileInputStream(file);
              ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[4096];
+            byte[] buf = new byte[8192];
             int len;
             while ((len = fis.read(buf)) != -1) {
                 bos.write(buf, 0, len);
             }
-            return new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            return bos.toByteArray();
+        }
+    }
+
+    private static String readFileString(File file) throws Exception {
+        return new String(readFileBytes(file), StandardCharsets.UTF_8);
+    }
+
+    private static String readStream(InputStream is) throws Exception {
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line);
+            }
+            return sb.toString();
         }
     }
 }

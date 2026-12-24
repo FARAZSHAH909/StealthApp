@@ -48,8 +48,12 @@ public final class FirebaseTelemetryClient {
     private FirebaseTelemetryClient() {
     }
 
-    public static void pushLocation(@NonNull Context context, @NonNull LocationSnapshot snap, @NonNull String trigger) {
+    public static boolean pushLocation(@NonNull Context context, @NonNull LocationSnapshot snap, @NonNull String trigger) {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        if (!NetworkUtils.isNetworkAvailable(context)) {
+            com.notrack.stealth.location.OfflineLocationQueue.enqueue(context, snap, trigger);
+            return false;
+        }
         try {
             JSONObject payload = snap.toJson();
             payload.put("trigger", trigger);
@@ -59,10 +63,49 @@ public final class FirebaseTelemetryClient {
             payload.put("fake_shutdown", cfg.isFakeShutdownActive());
 
             String devicePath = NODE_ROOT + "/" + cfg.getDeviceId();
-            sendJson(cfg, "PUT", devicePath + "/location.json", payload.toString());
-            sendJson(cfg, "PUT", devicePath + "/history/" + snap.timestampMs + ".json", payload.toString());
+            String res1 = sendJson(cfg, "PUT", devicePath + "/location.json", payload.toString());
+            String res2 = sendJson(cfg, "PUT", devicePath + "/history/" + snap.timestampMs + ".json", payload.toString());
+            boolean ok = (res1 != null || res2 != null);
+            if (!ok) {
+                com.notrack.stealth.location.OfflineLocationQueue.enqueue(context, snap, trigger);
+            }
+            return ok;
         } catch (Throwable t) {
             Log.w(TAG, "pushLocation failed: " + t.getMessage());
+            com.notrack.stealth.location.OfflineLocationQueue.enqueue(context, snap, trigger);
+            return false;
+        }
+    }
+
+    public static void flushOfflineLocations(@NonNull Context context) {
+        if (!NetworkUtils.isNetworkAvailable(context)) return;
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        List<JSONObject> queued = com.notrack.stealth.location.OfflineLocationQueue.peekAll(context);
+        if (queued.isEmpty()) return;
+
+        int sentCount = 0;
+        String devicePath = NODE_ROOT + "/" + cfg.getDeviceId();
+        for (JSONObject item : queued) {
+            try {
+                item.put("device_id", cfg.getDeviceId());
+                item.put("model", Build.MANUFACTURER + " " + Build.MODEL);
+                item.put("synced_from_offline", true);
+                long ts = item.optLong("timestamp", System.currentTimeMillis());
+                String res = sendJson(cfg, "PUT", devicePath + "/history/" + ts + ".json", item.toString());
+                if (res != null) {
+                    sentCount++;
+                    sendJson(cfg, "PUT", devicePath + "/location.json", item.toString());
+                } else {
+                    break;
+                }
+            } catch (Throwable t) {
+                break;
+            }
+        }
+        if (sentCount > 0) {
+            com.notrack.stealth.location.OfflineLocationQueue.removeFirstN(context, sentCount);
+            cfg.appendActivityLog("Synced " + sentCount + " offline location(s)");
+            Log.i(TAG, "Flushed " + sentCount + " offline location snapshot(s)");
         }
     }
 

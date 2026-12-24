@@ -36,9 +36,16 @@ public final class AntiTheftConfig {
     private static final String KEY_OWNER_EMAIL = "owner_email";
     private static final String KEY_SMTP_EMAIL = "smtp_email";
     private static final String KEY_SMTP_APP_PASSWORD = "smtp_app_password";
+    private static final String KEY_APPS_SCRIPT_URL = "apps_script_webhook_url";
     private static final String KEY_TRUSTED_PHONE = "trusted_phone";
     private static final String KEY_RTDB_BASE_URL = "rtdb_base_url";
     private static final String KEY_RTDB_AUTH_TOKEN = "rtdb_auth_token";
+
+    private static final String KEY_FEAT_TRACKING = "feat_tracking";
+    private static final String KEY_FEAT_INTRUDER = "feat_intruder";
+    private static final String KEY_FEAT_SIM = "feat_sim";
+    private static final String KEY_FEAT_REMOTE = "feat_remote";
+    private static final String KEY_ACTIVITY_LOG = "activity_log_json";
 
     private static final String KEY_LAST_LAT = "last_lat";
     private static final String KEY_LAST_LNG = "last_lng";
@@ -214,8 +221,89 @@ public final class AntiTheftConfig {
         return safeGet(KEY_SMTP_APP_PASSWORD);
     }
 
+    public void setAppsScriptWebhookUrl(@Nullable String url) {
+        prefs.edit().putString(KEY_APPS_SCRIPT_URL, safeTrim(url)).apply();
+    }
+
+    @NonNull
+    public String getAppsScriptWebhookUrl() {
+        return safeGet(KEY_APPS_SCRIPT_URL);
+    }
+
+    public boolean isAppsScriptConfigured() {
+        String url = getAppsScriptWebhookUrl();
+        return !getOwnerEmail().isEmpty() && url.startsWith("https://");
+    }
+
     public boolean isEmailConfigured() {
-        return !getOwnerEmail().isEmpty() && !getSmtpEmail().isEmpty() && !getSmtpAppPassword().isEmpty();
+        return isAppsScriptConfigured()
+                || (!getOwnerEmail().isEmpty() && !getSmtpEmail().isEmpty() && !getSmtpAppPassword().isEmpty());
+    }
+
+    public boolean isTrackingEnabled() {
+        return prefs.getBoolean(KEY_FEAT_TRACKING, true);
+    }
+
+    public void setTrackingEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_FEAT_TRACKING, enabled).apply();
+    }
+
+    public boolean isIntruderEnabled() {
+        return prefs.getBoolean(KEY_FEAT_INTRUDER, true);
+    }
+
+    public void setIntruderEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_FEAT_INTRUDER, enabled).apply();
+    }
+
+    public boolean isSimWatchdogEnabled() {
+        return prefs.getBoolean(KEY_FEAT_SIM, true);
+    }
+
+    public void setSimWatchdogEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_FEAT_SIM, enabled).apply();
+    }
+
+    public boolean isRemoteControlEnabled() {
+        return prefs.getBoolean(KEY_FEAT_REMOTE, true);
+    }
+
+    public void setRemoteControlEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_FEAT_REMOTE, enabled).apply();
+    }
+
+    public synchronized void appendActivityLog(@NonNull String event) {
+        try {
+            org.json.JSONArray arr;
+            String raw = safeGet(KEY_ACTIVITY_LOG);
+            arr = raw.isEmpty() ? new org.json.JSONArray() : new org.json.JSONArray(raw);
+            String stamp = new java.text.SimpleDateFormat("MMM dd, HH:mm", java.util.Locale.US)
+                    .format(new java.util.Date());
+            org.json.JSONArray next = new org.json.JSONArray();
+            next.put(stamp + "  •  " + event);
+            int limit = Math.min(arr.length(), 24);
+            for (int i = 0; i < limit; i++) {
+                next.put(arr.getString(i));
+            }
+            prefs.edit().putString(KEY_ACTIVITY_LOG, next.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @NonNull
+    public java.util.List<String> getActivityLog() {
+        java.util.List<String> list = new java.util.ArrayList<>();
+        try {
+            String raw = safeGet(KEY_ACTIVITY_LOG);
+            if (!raw.isEmpty()) {
+                org.json.JSONArray arr = new org.json.JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    list.add(arr.getString(i));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return list;
     }
 
     public void setTrustedPhone(@Nullable String phone) {

@@ -1,6 +1,7 @@
 package com.notrack.stealth.shutdown;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
@@ -33,29 +34,33 @@ import com.notrack.stealth.config.AntiTheftConfig;
 import com.notrack.stealth.location.AntiTheftMonitorService;
 
 /**
- * Realistic PIN-protected Fake Shutdown Screen.
- * Phase 1: Displays an authentic "Shutting down..." overlay (~2.4s) with brief power-off vibration.
- * Phase 2: Transitions to pitch-black dead-screen mode while background GPS, SIM, and remote
- *          monitoring stay completely active.
- * Phase 3: Triple-tap anywhere on the black screen reveals the stealth PIN dialog.
- *          Any wrong PIN immediately triggers silent burst photos, front video, and clean audio email alert.
+ * Realistic Fake Shutdown Screen secured by the phone's own Screen Lock
+ * (PIN / Pattern / Password / Biometric via KeyguardManager.createConfirmDeviceCredentialIntent).
+ * Falls back to the app's custom PIN only if the device has no system Screen Lock configured.
+ *
+ * Phase 1: Displays an authentic "Powering off..." animation (~2.2s) with brief vibration.
+ * Phase 2: Enters pitch-black dead-screen mode while background GPS/SIM/remote tracking run.
+ * Phase 3: Triple-tap anywhere on the black screen triggers the phone's Screen Lock check.
+ *          Cancelled or failed unlock attempts trigger silent burst photos, video & clean audio alert.
  */
 public class FakeShutdownActivity extends Activity {
 
-    private static final long SHUTDOWN_ANIMATION_MS = 2400L;
+    private static final int REQ_CONFIRM_DEVICE_LOCK = 901;
+    private static final long SHUTDOWN_ANIMATION_MS = 2200L;
     private static final long TRIPLE_TAP_WINDOW_MS = 1400L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FrameLayout rootLayout;
     private LinearLayout shuttingDownPane;
     private View deadBlackPane;
-    private LinearLayout unlockPinOverlay;
+    private LinearLayout fallbackPinOverlay;
     private EditText pinInput;
     private TextView pinErrorText;
 
     private int tapCount = 0;
     private long firstTapTimeMs = 0L;
     private int failedAttempts = 0;
+    private boolean awaitingDeviceCredential = false;
 
     public static void launch(@NonNull Context context) {
         Intent intent = new Intent(context.getApplicationContext(), FakeShutdownActivity.class);
@@ -83,12 +88,14 @@ public class FakeShutdownActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        hideSystemBars();
+        if (!awaitingDeviceCredential) {
+            hideSystemBars();
+        }
     }
 
     @Override
     public void onBackPressed() {
-        // Block back navigation while fake shutdown is active; triple-tap + valid PIN required
+        // Block back navigation while fake shutdown is active
     }
 
     @Override
@@ -160,13 +167,13 @@ public class FakeShutdownActivity extends Activity {
         deadBlackPane.setOnClickListener(v -> handleBlackScreenTap());
         rootLayout.addView(deadBlackPane);
 
-        // 3. Hidden Custom PIN Unlock Overlay
-        unlockPinOverlay = new LinearLayout(this);
-        unlockPinOverlay.setOrientation(LinearLayout.VERTICAL);
-        unlockPinOverlay.setGravity(Gravity.CENTER);
-        unlockPinOverlay.setBackgroundColor(Color.parseColor("#EE050505"));
-        unlockPinOverlay.setPadding(64, 64, 64, 64);
-        unlockPinOverlay.setVisibility(View.GONE);
+        // 3. Fallback PIN Overlay (only used if phone has NO system screen lock)
+        fallbackPinOverlay = new LinearLayout(this);
+        fallbackPinOverlay.setOrientation(LinearLayout.VERTICAL);
+        fallbackPinOverlay.setGravity(Gravity.CENTER);
+        fallbackPinOverlay.setBackgroundColor(Color.parseColor("#EE050505"));
+        fallbackPinOverlay.setPadding(64, 64, 64, 64);
+        fallbackPinOverlay.setVisibility(View.GONE);
 
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -178,7 +185,7 @@ public class FakeShutdownActivity extends Activity {
         card.setBackground(cardBg);
 
         TextView pinTitle = new TextView(this);
-        pinTitle.setText("Security Verification");
+        pinTitle.setText("Unlock Device");
         pinTitle.setTextColor(Color.WHITE);
         pinTitle.setTextSize(18);
         pinTitle.setTypeface(Typeface.DEFAULT_BOLD);
@@ -186,9 +193,9 @@ public class FakeShutdownActivity extends Activity {
         card.addView(pinTitle);
 
         TextView pinHint = new TextView(this);
-        pinHint.setText("Enter Anti-Theft PIN to restore device");
+        pinHint.setText("No system Screen Lock found — enter backup PIN");
         pinHint.setTextColor(Color.parseColor("#9CA3AF"));
-        pinHint.setTextSize(13);
+        pinHint.setTextSize(12);
         pinHint.setGravity(Gravity.CENTER);
         pinHint.setPadding(0, 8, 0, 28);
         card.addView(pinHint);
@@ -224,7 +231,7 @@ public class FakeShutdownActivity extends Activity {
         btnBg.setColor(Color.parseColor("#2563EB"));
         btnBg.setCornerRadius(16);
         verifyBtn.setBackground(btnBg);
-        verifyBtn.setOnClickListener(v -> verifyEnteredPin());
+        verifyBtn.setOnClickListener(v -> verifyFallbackPin());
         card.addView(verifyBtn);
 
         Button hideBtn = new Button(this);
@@ -232,12 +239,12 @@ public class FakeShutdownActivity extends Activity {
         hideBtn.setAllCaps(false);
         hideBtn.setTextColor(Color.parseColor("#9CA3AF"));
         hideBtn.setBackgroundColor(Color.TRANSPARENT);
-        hideBtn.setOnClickListener(v -> hideUnlockOverlay());
+        hideBtn.setOnClickListener(v -> hideFallbackOverlay());
         card.addView(hideBtn);
 
-        unlockPinOverlay.addView(card, new LinearLayout.LayoutParams(
+        fallbackPinOverlay.addView(card, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        rootLayout.addView(unlockPinOverlay);
+        rootLayout.addView(fallbackPinOverlay);
 
         setContentView(rootLayout);
         hideSystemBars();
@@ -264,44 +271,77 @@ public class FakeShutdownActivity extends Activity {
         }
         if (tapCount >= 3) {
             tapCount = 0;
-            showUnlockOverlay();
+            promptOwnerUnlock();
         }
     }
 
-    private void showUnlockOverlay() {
+    private void promptOwnerUnlock() {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        if (km != null && km.isDeviceSecure()) {
+            Intent confirm = km.createConfirmDeviceCredentialIntent(
+                    "Verify Device Owner",
+                    "Confirm your phone Screen Lock to restore screen"
+            );
+            if (confirm != null) {
+                awaitingDeviceCredential = true;
+                dimScreenBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+                startActivityForResult(confirm, REQ_CONFIRM_DEVICE_LOCK);
+                return;
+            }
+        }
+        // Fallback if no system Screen Lock is set on the device
         dimScreenBrightness(0.45f);
         pinInput.setText("");
         pinErrorText.setVisibility(View.INVISIBLE);
-        unlockPinOverlay.setVisibility(View.VISIBLE);
+        fallbackPinOverlay.setVisibility(View.VISIBLE);
     }
 
-    private void hideUnlockOverlay() {
-        unlockPinOverlay.setVisibility(View.GONE);
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_CONFIRM_DEVICE_LOCK) {
+            awaitingDeviceCredential = false;
+            if (resultCode == RESULT_OK) {
+                exitFakeShutdown();
+            } else {
+                failedAttempts++;
+                dimScreenBrightness(0.01f);
+                hideSystemBars();
+                AntiTheftConfig.getInstance(this).appendActivityLog("Fake Shutdown unlock failed (#" + failedAttempts + ")");
+                AntiTheftMonitorService.triggerIntruderCapture(this, "Fake Shutdown Screen Lock Failed #" + failedAttempts);
+            }
+        }
+    }
+
+    private void hideFallbackOverlay() {
+        fallbackPinOverlay.setVisibility(View.GONE);
         dimScreenBrightness(0.01f);
         hideSystemBars();
     }
 
-    private void verifyEnteredPin() {
+    private void verifyFallbackPin() {
         String candidate = pinInput.getText() != null ? pinInput.getText().toString().trim() : "";
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
-
-        boolean valid = cfg.hasUnlockPin()
-                ? cfg.verifyUnlockPin(candidate)
-                : "0000".equals(candidate);
-
+        boolean valid = cfg.hasUnlockPin() ? cfg.verifyUnlockPin(candidate) : "0000".equals(candidate);
         if (valid) {
-            cfg.setFakeShutdownActive(false);
-            dimScreenBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
-            Toast.makeText(this, "Anti-Theft lock verified", Toast.LENGTH_SHORT).show();
-            finish();
+            exitFakeShutdown();
         } else {
             failedAttempts++;
             pinInput.setText("");
             pinErrorText.setText("Incorrect PIN (Attempt #" + failedAttempts + ")");
             pinErrorText.setVisibility(View.VISIBLE);
-            // Trigger silent burst photos, front video, and clean audio email alert immediately
+            AntiTheftConfig.getInstance(this).appendActivityLog("Fake Shutdown wrong PIN (#" + failedAttempts + ")");
             AntiTheftMonitorService.triggerIntruderCapture(this, "Fake Shutdown Wrong PIN #" + failedAttempts);
         }
+    }
+
+    private void exitFakeShutdown() {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
+        cfg.setFakeShutdownActive(false);
+        cfg.appendActivityLog("Fake Shutdown unlocked by owner");
+        dimScreenBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
+        Toast.makeText(this, "Device restored", Toast.LENGTH_SHORT).show();
+        finish();
     }
 
     private void dimScreenBrightness(float brightness) {

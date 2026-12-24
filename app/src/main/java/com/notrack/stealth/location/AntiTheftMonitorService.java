@@ -81,6 +81,7 @@ public class AntiTheftMonitorService extends Service {
                 Context ctx = getApplicationContext();
                 if (NetworkUtils.isNetworkAvailable(ctx)) {
                     EmailAlertSender.flushPendingQueue(ctx);
+                    FirebaseTelemetryClient.flushOfflineLocations(ctx);
                     LocationSnapshot snap = latestSnapshot != null
                             ? latestSnapshot
                             : locationTracker.getCurrentOrLastKnownBlocking(5000L);
@@ -91,6 +92,8 @@ public class AntiTheftMonitorService extends Service {
                         FirebaseTelemetryClient.pushHeartbeat(ctx);
                     }
                     RemoteCommandExecutor.pollAndExecuteRemoteCommands(ctx);
+                } else if (latestSnapshot != null) {
+                    OfflineLocationQueue.enqueue(ctx, latestSnapshot, "offline_heartbeat");
                 }
             });
             mainHandler.postDelayed(this, SYNC_POLL_INTERVAL_MS);
