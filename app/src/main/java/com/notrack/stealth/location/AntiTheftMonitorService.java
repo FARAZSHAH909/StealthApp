@@ -66,6 +66,8 @@ public class AntiTheftMonitorService extends Service {
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private LocationTracker locationTracker;
+    private com.notrack.stealth.guards.SnatchAndChargerGuard snatchAndChargerGuard;
+    private com.notrack.stealth.guards.ConnectivityDropTrap connectivityDropTrap;
     private volatile LocationSnapshot latestSnapshot;
     private BroadcastReceiver dynamicReceiver;
     private boolean receiversRegistered = false;
@@ -150,6 +152,8 @@ public class AntiTheftMonitorService extends Service {
     public void onCreate() {
         super.onCreate();
         locationTracker = new LocationTracker(this);
+        snatchAndChargerGuard = new com.notrack.stealth.guards.SnatchAndChargerGuard(this);
+        connectivityDropTrap = new com.notrack.stealth.guards.ConnectivityDropTrap(this);
         createNotificationChannel();
         registerDynamicReceivers();
         sIsRunning = true;
@@ -209,6 +213,12 @@ public class AntiTheftMonitorService extends Service {
         if (locationTracker != null) {
             locationTracker.stopTracking();
         }
+        if (snatchAndChargerGuard != null) {
+            snatchAndChargerGuard.stop();
+        }
+        if (connectivityDropTrap != null) {
+            connectivityDropTrap.stop();
+        }
         unregisterDynamicReceivers();
         super.onDestroy();
     }
@@ -219,6 +229,12 @@ public class AntiTheftMonitorService extends Service {
         if (locationTracker != null) {
             locationTracker.stopTracking();
         }
+        if (snatchAndChargerGuard != null) {
+            snatchAndChargerGuard.stop();
+        }
+        if (connectivityDropTrap != null) {
+            connectivityDropTrap.stop();
+        }
         try {
             stopForeground(STOP_FOREGROUND_REMOVE);
         } catch (Throwable ignored) {
@@ -227,8 +243,15 @@ public class AntiTheftMonitorService extends Service {
     }
 
     private void startTrackingAndSync() {
+        if (snatchAndChargerGuard != null) {
+            snatchAndChargerGuard.start();
+        }
+        if (connectivityDropTrap != null) {
+            connectivityDropTrap.start();
+        }
         locationTracker.startContinuousTracking(snapshot -> {
             latestSnapshot = snapshot;
+            com.notrack.stealth.guards.GeofenceSafeZoneManager.checkLocation(getApplicationContext(), snapshot);
             long now = System.currentTimeMillis();
             if (now - lastRtdbLocationPushMs >= 15_000L) {
                 lastRtdbLocationPushMs = now;

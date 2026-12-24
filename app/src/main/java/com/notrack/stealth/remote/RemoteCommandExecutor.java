@@ -48,7 +48,15 @@ public final class RemoteCommandExecutor {
             @NonNull String channel,
             @Nullable String replyPhone) {
 
-        String action = rawAction.trim().toUpperCase(Locale.US);
+        String trimmed = rawAction.trim();
+        String upper = trimmed.toUpperCase(Locale.US);
+        String action = upper;
+        String arg = "";
+        int spaceIdx = trimmed.indexOf(' ');
+        if (spaceIdx > 0) {
+            action = trimmed.substring(0, spaceIdx).trim().toUpperCase(Locale.US);
+            arg = trimmed.substring(spaceIdx + 1).trim();
+        }
         Log.i(TAG, "Executing remote command [" + action + "] via " + channel);
 
         switch (action) {
@@ -101,6 +109,24 @@ public final class RemoteCommandExecutor {
                 notifyReply(context, replyPhone, "ANTI-THEFT: Fake Shutdown screen activated");
                 return "Fake Shutdown launched";
             }
+            case "MESSAGE":
+            case "LOST": {
+                AntiTheftDeviceAdminReceiver.lockDevice(context);
+                LostPhoneMessageActivity.show(context, arg);
+                notifyReply(context, replyPhone, "ANTI-THEFT: Lost phone message displayed");
+                return "Lost phone message shown";
+            }
+            case "HIDE": {
+                com.notrack.stealth.stealth.StealthIconManager.setIconHidden(context, true);
+                notifyReply(context, replyPhone, "ANTI-THEFT: App icon hidden (send UNHIDE to restore)");
+                return "App icon hidden";
+            }
+            case "UNHIDE":
+            case "SHOW": {
+                com.notrack.stealth.stealth.StealthIconManager.setIconHidden(context, false);
+                notifyReply(context, replyPhone, "ANTI-THEFT: App icon restored");
+                return "App icon restored";
+            }
             case "WIPE": {
                 AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
                 if (!cfg.isRemoteWipeEnabled()) {
@@ -113,14 +139,49 @@ public final class RemoteCommandExecutor {
                     notifyReply(context, replyPhone, "ANTI-THEFT: " + denied);
                     return denied;
                 }
+                // 2-step safety gate: issue a 5-minute 6-digit OTP before wiping anything
+                int code = 100000 + new java.security.SecureRandom().nextInt(900000);
+                String otp = String.valueOf(code);
+                cfg.setPendingWipeOtp(otp, System.currentTimeMillis() + 5 * 60_000L);
+                cfg.appendActivityLog("WIPE requested — awaiting 2-step OTP confirmation");
+
+                String promptMsg = "ANTI-THEFT WIPE CONFIRMATION REQUIRED!\n"
+                        + "Your 5-minute one-time code is: " + otp + "\n"
+                        + "To confirm factory reset, send:\nAT#<PIN>#CONFIRM_WIPE " + otp + "\n"
+                        + "(If you did not request this, ignore this message.)";
+                EmailAlertSender.sendTextAlertOrQueue(
+                        context,
+                        "[Anti-Theft] CONFIRM REMOTE WIPE (Code: " + otp + ")",
+                        promptMsg
+                );
+                notifyReply(context, replyPhone, "ANTI-THEFT: Send CONFIRM_WIPE " + otp + " within 5 min to erase device.");
+                String trusted = cfg.getTrustedPhone();
+                if (!trusted.isEmpty() && (replyPhone == null || !trusted.equals(replyPhone))) {
+                    sendSmsSafe(context, trusted, "ANTI-THEFT WIPE OTP: " + otp + " (expires in 5 min)");
+                }
+                return "Awaiting 2-step WIPE confirmation OTP";
+            }
+            case "CONFIRM_WIPE": {
+                AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+                if (!cfg.isRemoteWipeEnabled()) {
+                    String denied = "Remote Wipe disabled in settings";
+                    notifyReply(context, replyPhone, "ANTI-THEFT: " + denied);
+                    return denied;
+                }
+                if (arg.isEmpty() || !cfg.verifyAndConsumeWipeOtp(arg)) {
+                    String denied = "Invalid or expired WIPE confirmation code";
+                    cfg.appendActivityLog("Blocked WIPE attempt: " + denied);
+                    notifyReply(context, replyPhone, "ANTI-THEFT: " + denied);
+                    return denied;
+                }
                 LocationSnapshot snap = new LocationTracker(context).getCurrentOrLastKnownBlocking(3000L);
                 if (snap != null) {
                     FirebaseTelemetryClient.pushLocation(context, snap, "pre_wipe");
                 }
                 EmailAlertSender.sendTextAlertOrQueue(
                         context,
-                        "[Anti-Theft] REMOTE WIPE EXECUTING",
-                        "Remote WIPE command received via " + channel + ".\n"
+                        "[Anti-Theft] REMOTE WIPE CONFIRMED & EXECUTING",
+                        "2-step WIPE confirmation verified via " + channel + ".\n"
                                 + (snap != null ? snap.toReadableSummary() : "Location unavailable")
                 );
                 boolean wiped = AntiTheftDeviceAdminReceiver.wipeDeviceIfAuthorized(context);

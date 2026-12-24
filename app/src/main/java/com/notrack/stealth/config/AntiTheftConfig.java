@@ -45,6 +45,15 @@ public final class AntiTheftConfig {
     private static final String KEY_FEAT_INTRUDER = "feat_intruder";
     private static final String KEY_FEAT_SIM = "feat_sim";
     private static final String KEY_FEAT_REMOTE = "feat_remote";
+    private static final String KEY_FEAT_SNATCH = "feat_snatch";
+    private static final String KEY_FEAT_CHARGER = "feat_charger";
+    private static final String KEY_FEAT_GEOFENCE = "feat_geofence";
+    private static final String KEY_SAFE_LAT = "safe_zone_lat";
+    private static final String KEY_SAFE_LNG = "safe_zone_lng";
+    private static final String KEY_SAFE_RADIUS = "safe_zone_radius_m";
+    private static final String KEY_WIPE_OTP_HASH = "wipe_otp_hash";
+    private static final String KEY_WIPE_OTP_SALT = "wipe_otp_salt";
+    private static final String KEY_WIPE_OTP_EXPIRES = "wipe_otp_expires";
     private static final String KEY_ACTIVITY_LOG = "activity_log_json";
 
     private static final String KEY_LAST_LAT = "last_lat";
@@ -270,6 +279,95 @@ public final class AntiTheftConfig {
 
     public void setRemoteControlEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_FEAT_REMOTE, enabled).apply();
+    }
+
+    public boolean isSnatchGuardEnabled() {
+        return prefs.getBoolean(KEY_FEAT_SNATCH, false);
+    }
+
+    public void setSnatchGuardEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_FEAT_SNATCH, enabled).apply();
+    }
+
+    public boolean isChargerGuardEnabled() {
+        return prefs.getBoolean(KEY_FEAT_CHARGER, false);
+    }
+
+    public void setChargerGuardEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_FEAT_CHARGER, enabled).apply();
+    }
+
+    public boolean isGeofenceEnabled() {
+        return prefs.getBoolean(KEY_FEAT_GEOFENCE, false);
+    }
+
+    public void setGeofenceEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_FEAT_GEOFENCE, enabled).apply();
+    }
+
+    public void setSafeZone(double lat, double lng, float radiusMeters) {
+        prefs.edit()
+                .putString(KEY_SAFE_LAT, Double.toString(lat))
+                .putString(KEY_SAFE_LNG, Double.toString(lng))
+                .putFloat(KEY_SAFE_RADIUS, Math.max(50f, radiusMeters))
+                .apply();
+    }
+
+    public boolean hasSafeZone() {
+        return !safeGet(KEY_SAFE_LAT).isEmpty() && !safeGet(KEY_SAFE_LNG).isEmpty();
+    }
+
+    public double getSafeZoneLat() {
+        try {
+            return Double.parseDouble(safeGet(KEY_SAFE_LAT));
+        } catch (NumberFormatException e) {
+            return 0.0;
+        }
+    }
+
+    public double getSafeZoneLng() {
+        try {
+            return Double.parseDouble(safeGet(KEY_SAFE_LNG));
+        } catch (NumberFormatException e) {
+            return 0.0;
+        }
+    }
+
+    public float getSafeZoneRadiusMeters() {
+        return prefs.getFloat(KEY_SAFE_RADIUS, 250f);
+    }
+
+    public void setPendingWipeOtp(@NonNull String otp, long expiresAtMs) {
+        String salt = PasswordCrypto.generateSalt();
+        String hash = PasswordCrypto.hashSecret(otp, salt);
+        prefs.edit()
+                .putString(KEY_WIPE_OTP_SALT, salt)
+                .putString(KEY_WIPE_OTP_HASH, hash)
+                .putLong(KEY_WIPE_OTP_EXPIRES, expiresAtMs)
+                .apply();
+    }
+
+    public boolean verifyAndConsumeWipeOtp(@NonNull String candidate) {
+        long expires = prefs.getLong(KEY_WIPE_OTP_EXPIRES, 0L);
+        String hash = safeGet(KEY_WIPE_OTP_HASH);
+        String salt = safeGet(KEY_WIPE_OTP_SALT);
+        if (expires == 0L || System.currentTimeMillis() > expires || hash.isEmpty() || salt.isEmpty()) {
+            clearPendingWipeOtp();
+            return false;
+        }
+        boolean ok = PasswordCrypto.verifySecret(candidate.trim(), hash, salt);
+        if (ok) {
+            clearPendingWipeOtp();
+        }
+        return ok;
+    }
+
+    public void clearPendingWipeOtp() {
+        prefs.edit()
+                .remove(KEY_WIPE_OTP_HASH)
+                .remove(KEY_WIPE_OTP_SALT)
+                .remove(KEY_WIPE_OTP_EXPIRES)
+                .apply();
     }
 
     public synchronized void appendActivityLog(@NonNull String event) {

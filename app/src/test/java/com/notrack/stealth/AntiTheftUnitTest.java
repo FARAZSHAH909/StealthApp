@@ -73,4 +73,15 @@ public class AntiTheftUnitTest {
         assertFalse(NetworkUtils.phoneMatches("+92 300-1234567", "03009999999"));
         assertFalse(NetworkUtils.phoneMatches("", ""));
     }
+
+    @Test
+    public void geofenceDistanceComputesAccurateMeters() {
+        double samePoint = com.notrack.stealth.guards.GeofenceSafeZoneManager.distanceMeters(
+                24.8607, 67.0011, 24.8607, 67.0011);
+        assertEquals(0.0, samePoint, 0.5);
+
+        double roughlyOneKm = com.notrack.stealth.guards.GeofenceSafeZoneManager.distanceMeters(
+                24.8607, 67.0011, 24.8697, 67.0011);
+        assertTrue(roughlyOneKm > 900.0 && roughlyOneKm < 1100.0);
+    }
 }

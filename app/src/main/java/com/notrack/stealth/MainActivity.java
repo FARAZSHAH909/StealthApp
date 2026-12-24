@@ -351,9 +351,54 @@ public class MainActivity extends Activity {
                 (btn, checked) -> cfg.setSimWatchdogEnabled(checked));
 
         addToggleCard(page, "Remote Controls (Firebase & SMS)",
-                "Supports LOCK, SIREN, STOP, LOCATE, CAPTURE, SHUTDOWN & WIPE remotely from web or SMS.",
+                "Supports LOCK, SIREN, STOP, LOCATE, CAPTURE, SHUTDOWN, MESSAGE, HIDE, UNHIDE & 2-step WIPE.",
                 cfg.isRemoteControlEnabled(),
                 (btn, checked) -> cfg.setRemoteControlEnabled(checked));
+
+        addToggleCard(page, "Pocket / Snatch Alarm",
+                "Triggers loud siren, locks phone & captures intruder if violently snatched while locked.",
+                cfg.isSnatchGuardEnabled(),
+                (btn, checked) -> cfg.setSnatchGuardEnabled(checked));
+
+        addToggleCard(page, "Charger Unplug Alarm",
+                "Sounds loud siren and locks device immediately if unplugged from charging cable while armed.",
+                cfg.isChargerGuardEnabled(),
+                (btn, checked) -> cfg.setChargerGuardEnabled(checked));
+
+        addToggleCard(page, "Home / Office Safe Zone (Geofence)",
+                cfg.hasSafeZone()
+                        ? "Alerts if device leaves " + (int) cfg.getSafeZoneRadiusMeters() + "m safe radius."
+                        : "Set your current location below as your Safe Zone (250m radius).",
+                cfg.isGeofenceEnabled(),
+                (btn, checked) -> cfg.setGeofenceEnabled(checked));
+
+        Button saveZoneBtn = makeButton("Set Current Location as Safe Zone", "#0F766E");
+        saveZoneBtn.setOnClickListener(v -> {
+            if (!cfg.hasLastLocation()) {
+                Toast.makeText(this, "Arm protection & wait for a GPS fix first", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            cfg.setSafeZone(cfg.getLastLat(), cfg.getLastLng(), 250f);
+            cfg.setGeofenceEnabled(true);
+            cfg.appendActivityLog("Safe Zone saved (250m radius)");
+            Toast.makeText(this, "Safe Zone saved!", Toast.LENGTH_SHORT).show();
+            renderTab(TAB_FEATURES);
+        });
+        page.addView(saveZoneBtn);
+
+        boolean isHidden = com.notrack.stealth.stealth.StealthIconManager.isIconHidden(this);
+        Button stealthBtn = makeButton(
+                isHidden ? "Restore App Icon on Home Screen" : "Hide App Icon (Stealth Mode)",
+                isHidden ? "#2563EB" : "#475569"
+        );
+        stealthBtn.setOnClickListener(v -> {
+            com.notrack.stealth.stealth.StealthIconManager.setIconHidden(this, !isHidden);
+            Toast.makeText(this,
+                    !isHidden ? "Icon hidden! Send AT#<PIN>#UNHIDE to restore." : "App icon restored!",
+                    Toast.LENGTH_LONG).show();
+            renderTab(TAB_FEATURES);
+        });
+        page.addView(stealthBtn);
 
         if (SirenManager.isRunning()) {
             Button stopSiren = makeButton("Stop Active Emergency Siren", "#DC2626");
