@@ -51,6 +51,7 @@ public final class AntiTheftConfig {
     private static final String KEY_SAFE_LAT = "safe_zone_lat";
     private static final String KEY_SAFE_LNG = "safe_zone_lng";
     private static final String KEY_SAFE_RADIUS = "safe_zone_radius_m";
+    private static final String KEY_LOC_INTERVAL_SEC = "location_interval_sec";
     private static final String KEY_WIPE_OTP_HASH = "wipe_otp_hash";
     private static final String KEY_WIPE_OTP_SALT = "wipe_otp_salt";
     private static final String KEY_WIPE_OTP_EXPIRES = "wipe_otp_expires";
@@ -335,6 +336,16 @@ public final class AntiTheftConfig {
 
     public float getSafeZoneRadiusMeters() {
         return prefs.getFloat(KEY_SAFE_RADIUS, 250f);
+    }
+
+    public int getLocationIntervalSeconds() {
+        int val = prefs.getInt(KEY_LOC_INTERVAL_SEC, 30);
+        return Math.max(10, Math.min(300, val));
+    }
+
+    public void setLocationIntervalSeconds(int seconds) {
+        int clamped = Math.max(10, Math.min(300, seconds));
+        prefs.edit().putInt(KEY_LOC_INTERVAL_SEC, clamped).apply();
     }
 
     public void setPendingWipeOtp(@NonNull String otp, long expiresAtMs) {

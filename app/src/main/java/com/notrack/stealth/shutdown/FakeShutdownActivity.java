@@ -322,7 +322,14 @@ public class FakeShutdownActivity extends Activity {
     private void verifyFallbackPin() {
         String candidate = pinInput.getText() != null ? pinInput.getText().toString().trim() : "";
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
-        boolean valid = cfg.hasUnlockPin() ? cfg.verifyUnlockPin(candidate) : "0000".equals(candidate);
+        if (!cfg.hasUnlockPin()) {
+            // Production hardening: never accept a hardcoded default PIN like "0000"
+            pinInput.setText("");
+            pinErrorText.setText("Set a phone Screen Lock to unlock");
+            pinErrorText.setVisibility(View.VISIBLE);
+            return;
+        }
+        boolean valid = cfg.verifyUnlockPin(candidate);
         if (valid) {
             exitFakeShutdown();
         } else {

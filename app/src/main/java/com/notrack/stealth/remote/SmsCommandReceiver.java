@@ -21,6 +21,11 @@ import com.notrack.stealth.core.SafeExecutor;
 public class SmsCommandReceiver extends BroadcastReceiver {
 
     private static final String TAG = "SmsCommandReceiver";
+    private static final int MAX_FAILED_ATTEMPTS = 5;
+    private static final long LOCKOUT_DURATION_MS = 15 * 60_000L;
+
+    private static volatile int sFailedPinAttempts = 0;
+    private static volatile long sLockoutUntilMs = 0L;
 
     public static final class ParsedCommand {
         @NonNull public final String pin;
@@ -66,12 +71,27 @@ public class SmsCommandReceiver extends BroadcastReceiver {
             ParsedCommand parsed = parseCommandMessage(body);
             if (parsed == null) continue;
 
-            if (!cfg.verifySmsCommandPin(parsed.pin)) {
-                Log.w(TAG, "Rejected SMS command with invalid PIN from " + sender);
+            long now = System.currentTimeMillis();
+            if (now < sLockoutUntilMs) {
+                Log.w(TAG, "SMS command ignored during brute-force lockout window");
                 continue;
             }
 
-            Log.i(TAG, "Authenticated SMS command [" + parsed.action + "] from " + sender);
+            if (!cfg.verifySmsCommandPin(parsed.pin)) {
+                sFailedPinAttempts++;
+                Log.w(TAG, "Rejected SMS command with invalid PIN (attempt " + sFailedPinAttempts + ")");
+                if (sFailedPinAttempts >= MAX_FAILED_ATTEMPTS) {
+                    sLockoutUntilMs = now + LOCKOUT_DURATION_MS;
+                    sFailedPinAttempts = 0;
+                    cfg.appendActivityLog("SMS brute-force blocked (15m lockout)");
+                    com.notrack.stealth.location.AntiTheftMonitorService.triggerIntruderCapture(
+                            context, "SMS PIN Brute-Force Attempt");
+                }
+                continue;
+            }
+
+            sFailedPinAttempts = 0;
+            Log.i(TAG, "Authenticated SMS command [" + parsed.action + "] received");
             final Context appCtx = context.getApplicationContext();
             final String replyTo = sender;
             final String action = parsed.action;

@@ -73,9 +73,12 @@ public final class LocationTracker {
         }
         isTracking = true;
 
+        long configuredIntervalMs = AntiTheftConfig.getInstance(appContext).getLocationIntervalSeconds() * 1000L;
+        long minIntervalMs = Math.max(5_000L, configuredIntervalMs / 2L);
+
         try {
-            LocationRequest request = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, UPDATE_INTERVAL_MS)
-                    .setMinUpdateIntervalMillis(MIN_UPDATE_INTERVAL_MS)
+            LocationRequest request = new LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, configuredIntervalMs)
+                    .setMinUpdateIntervalMillis(minIntervalMs)
                     .setWaitForAccurateLocation(false)
                     .build();
 
