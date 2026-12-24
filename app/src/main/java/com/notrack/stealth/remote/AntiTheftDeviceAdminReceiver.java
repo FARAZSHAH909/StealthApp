@@ -74,6 +74,9 @@ public class AntiTheftDeviceAdminReceiver extends DeviceAdminReceiver {
     public void onEnabled(@NonNull Context context, @NonNull Intent intent) {
         super.onEnabled(context, intent);
         Log.i(TAG, "Device Admin enabled");
+        if (AntiTheftConfig.getInstance(context).isProtectionArmed()) {
+            DeviceOwnerPolicyManager.applyHardeningPolicies(context);
+        }
     }
 
     @Override

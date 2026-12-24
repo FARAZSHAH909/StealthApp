@@ -37,6 +37,7 @@ import com.notrack.stealth.config.AntiTheftConfig;
 import com.notrack.stealth.core.AntiTheftWatchdogWorker;
 import com.notrack.stealth.location.AntiTheftMonitorService;
 import com.notrack.stealth.remote.AntiTheftDeviceAdminReceiver;
+import com.notrack.stealth.remote.DeviceOwnerPolicyManager;
 import com.notrack.stealth.remote.SirenManager;
 import com.notrack.stealth.shutdown.FakeShutdownActivity;
 import com.notrack.stealth.shutdown.PowerMenuAccessibilityService;
@@ -311,6 +312,7 @@ public class MainActivity extends Activity {
         addCardTitle(quickCard, "Quick Status", "#CBD5E1");
         StringBuilder sb = new StringBuilder();
         sb.append("Device Lock: ").append(screenLockOk ? "SET" : "MISSING").append("\n");
+        sb.append("Device Owner (Anti-Reset): ").append(DeviceOwnerPolicyManager.isDeviceOwner(this) ? "ACTIVE" : "OPTIONAL (ADB)").append("\n");
         sb.append("Power-Menu Guard: ").append(powerGuardOk ? "ON" : "OFF").append("\n");
         sb.append("Email Alerts: ").append(cfg.isEmailConfigured() ? "READY" : "SETUP IN SETTINGS").append("\n");
         sb.append("Tracking Service: ").append(AntiTheftMonitorService.isRunning() ? "ACTIVE" : "STANDBY");
@@ -454,6 +456,15 @@ public class MainActivity extends Activity {
         cfgCard.addView(saveBtn);
         page.addView(cfgCard);
 
+        // Device Owner (No-Root Anti-Reset / Anti-Uninstall) Card
+        boolean isOwner = DeviceOwnerPolicyManager.isDeviceOwner(this);
+        LinearLayout ownerCard = makeCard("#1E293B", isOwner ? "#10B981" : "#334155", 1);
+        addCardTitle(ownerCard, "Device Owner Protection (No-Root)", isOwner ? "#6EE7B7" : "#38BDF8");
+        addBodyText(ownerCard, isOwner
+                ? "Active! Settings Factory Reset, Safe Mode, USB Debugging, and App Uninstall are locked while armed."
+                : "Optional one-time PC setup (free, no root). Run:\n" + DeviceOwnerPolicyManager.getAdbProvisionCommand(this));
+        page.addView(ownerCard);
+
         // Preserved OTA Update Card
         LinearLayout otaCard = makeCard("#1E293B", "#334155", 1);
         addCardTitle(otaCard, "App Updates (OTA Channel)", "#38BDF8");
@@ -481,6 +492,7 @@ public class MainActivity extends Activity {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
         if (cfg.isProtectionArmed()) {
             cfg.setProtectionArmed(false);
+            DeviceOwnerPolicyManager.releaseHardeningPolicies(this);
             AntiTheftMonitorService.stopProtection(this);
             cfg.appendActivityLog("Protection disarmed");
             Toast.makeText(this, "Protection Disarmed", Toast.LENGTH_SHORT).show();
@@ -491,6 +503,7 @@ public class MainActivity extends Activity {
                 return;
             }
             cfg.setProtectionArmed(true);
+            DeviceOwnerPolicyManager.applyHardeningPolicies(this);
             SimMonitorManager.captureBaseline(this);
             AntiTheftWatchdogWorker.schedulePeriodic(this);
             AntiTheftMonitorService.startProtection(this);
