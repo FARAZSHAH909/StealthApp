@@ -3,6 +3,7 @@ package com.notrack.stealth;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.KeyguardManager;
 import android.app.admin.DevicePolicyManager;
 import android.content.Context;
@@ -22,6 +23,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -502,7 +504,25 @@ public class MainActivity extends Activity {
         cfgCard.addView(remoteNote);
         page.addView(cfgCard);
 
-        // 4. App Updates (OTA preserved)
+        // 4. Master Pause/Reset & Restore (for turning everything off at home & re-enabling before going out)
+        addSectionLabel(page, "RESET & RESTORE");
+        LinearLayout resetCard = groupCard();
+        boolean anyActive = cfg.isProtectionArmed()
+                || AntiTheftDeviceAdminReceiver.isAdminActive(this)
+                || PowerMenuAccessibilityService.isServiceConnected()
+                || cfg.isTrackingEnabled()
+                || cfg.isIntruderEnabled()
+                || cfg.isSimWatchdogEnabled();
+        if (anyActive) {
+            addNavRow(resetCard, "Deactivate & Reset All", "Zero", false, v -> showMasterResetDialog());
+        } else {
+            addNavRow(resetCard, "Restore & Re-Enable Setup", "Off", false, v -> startGuidedRestore());
+        }
+        resetCard.addView(hairline());
+        addNavRow(resetCard, "App Permissions (System Info)", "", true, v -> openAppInfoSettings());
+        page.addView(resetCard);
+
+        // 5. App Updates (OTA preserved)
         addSectionLabel(page, "UPDATES");
         LinearLayout ota = groupCard();
         mUpdateStatusView = new TextView(this);
@@ -541,6 +561,123 @@ public class MainActivity extends Activity {
             cfg.appendActivityLog("Protection turned on");
         }
         renderTab(TAB_HOME);
+    }
+
+    private void showMasterResetDialog() {
+        CheckBox revokePermsBox = new CheckBox(this);
+        revokePermsBox.setText("Also revoke Camera/Mic/Location/SMS permissions (Android 13+)");
+        revokePermsBox.setTextColor(Color.parseColor(C_TEXT));
+        revokePermsBox.setChecked(true);
+        revokePermsBox.setPadding(48, 24, 48, 8);
+
+        new AlertDialog.Builder(this)
+                .setTitle("Deactivate & Reset All?")
+                .setMessage("This stops monitoring, siren, watchdog, disables all security guards, turns off Device Admin & Accessibility Power Guard, and returns the app to standby.\n\nNote: Android requires your manual tap to grant OS permissions again later.")
+                .setView(revokePermsBox)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Deactivate All", (d, w) -> performMasterReset(revokePermsBox.isChecked()))
+                .show();
+    }
+
+    private void performMasterReset(boolean revokeRuntimePerms) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
+        cfg.setProtectionArmed(false);
+        cfg.setFakeShutdownActive(false);
+        cfg.setRemoteWipeEnabled(false);
+        cfg.setTrackingEnabled(false);
+        cfg.setIntruderEnabled(false);
+        cfg.setSimWatchdogEnabled(false);
+        cfg.setRemoteControlEnabled(false);
+        cfg.setSnatchGuardEnabled(false);
+        cfg.setChargerGuardEnabled(false);
+        cfg.setGeofenceEnabled(false);
+
+        DeviceOwnerPolicyManager.releaseHardeningPolicies(this);
+        SirenManager.stopSiren(this);
+        AntiTheftMonitorService.stopProtection(this);
+        AntiTheftWatchdogWorker.cancel(this);
+
+        // Remove self as Device Admin cleanly
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+            if (dpm != null && dpm.isAdminActive(AntiTheftDeviceAdminReceiver.getComponentName(this))) {
+                dpm.removeActiveAdmin(AntiTheftDeviceAdminReceiver.getComponentName(this));
+            }
+        } catch (Throwable ignored) {
+        }
+
+        // Disable Accessibility Power Guard cleanly (API 24+)
+        PowerMenuAccessibilityService.disableSelfIfConnected();
+
+        cfg.appendActivityLog("Master reset: all guards deactivated");
+
+        if (revokeRuntimePerms && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            List<String> perms = new ArrayList<>();
+            perms.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            perms.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            perms.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION);
+            perms.add(Manifest.permission.CAMERA);
+            perms.add(Manifest.permission.RECORD_AUDIO);
+            perms.add(Manifest.permission.READ_PHONE_STATE);
+            perms.add(Manifest.permission.READ_PHONE_NUMBERS);
+            perms.add(Manifest.permission.RECEIVE_SMS);
+            perms.add(Manifest.permission.SEND_SMS);
+            perms.add(Manifest.permission.POST_NOTIFICATIONS);
+            try {
+                revokeSelfPermissionsOnKill(perms);
+                Toast.makeText(this, "All guards off. Reopen app to complete permission reset.", Toast.LENGTH_LONG).show();
+                finishAffinity();
+                return;
+            } catch (Throwable t) {
+                openAppInfoSettings();
+                return;
+            }
+        } else if (revokeRuntimePerms) {
+            Toast.makeText(this, "All guards off. Revoke permissions in App Info.", Toast.LENGTH_LONG).show();
+            openAppInfoSettings();
+            return;
+        }
+
+        Toast.makeText(this, "All guards & admin deactivated (standby)", Toast.LENGTH_SHORT).show();
+        renderTab(TAB_SETTINGS);
+    }
+
+    private void startGuidedRestore() {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
+        cfg.setTrackingEnabled(true);
+        cfg.setIntruderEnabled(true);
+        cfg.setSimWatchdogEnabled(true);
+        cfg.setRemoteControlEnabled(true);
+        cfg.appendActivityLog("Guided restore started");
+
+        if (!hasCoreRuntimePermissions()) {
+            Toast.makeText(this, "Step 1/3: Tap Allow for required permissions", Toast.LENGTH_SHORT).show();
+            requestCoreRuntimePermissions();
+            return;
+        }
+        if (!AntiTheftDeviceAdminReceiver.isAdminActive(this)) {
+            Toast.makeText(this, "Step 2/3: Activate Device Admin", Toast.LENGTH_SHORT).show();
+            openDeviceAdminSettings();
+            return;
+        }
+        if (!PowerMenuAccessibilityService.isServiceConnected()) {
+            Toast.makeText(this, "Step 3/3: Turn on Accessibility Power Guard", Toast.LENGTH_SHORT).show();
+            openAccessibilitySettings();
+            return;
+        }
+        handleArmToggle(isDeviceScreenLockSet());
+    }
+
+    private void openAppInfoSettings() {
+        awaitingExternalIntent = true;
+        try {
+            Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+            intent.setData(Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Throwable t) {
+            awaitingExternalIntent = false;
+            Toast.makeText(this, "Open Settings → Apps → " + getString(R.string.app_name), Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void openAccessibilitySettings() {

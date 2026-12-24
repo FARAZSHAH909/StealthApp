@@ -24,6 +24,7 @@ public class PowerMenuAccessibilityService extends AccessibilityService {
 
     private static final String TAG = "PowerMenuGuard";
     private static volatile boolean sConnected = false;
+    private static volatile PowerMenuAccessibilityService sInstance;
     private long lastTriggerMs = 0L;
     private long lastShadeDismissMs = 0L;
 
@@ -44,11 +45,35 @@ public class PowerMenuAccessibilityService extends AccessibilityService {
         return sConnected;
     }
 
+    public static boolean disableSelfIfConnected() {
+        PowerMenuAccessibilityService svc = sInstance;
+        if (svc != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                svc.disableSelf();
+                sConnected = false;
+                sInstance = null;
+                Log.i(TAG, "PowerMenuAccessibilityService disabled via master reset");
+                return true;
+            } catch (Throwable t) {
+                Log.w(TAG, "disableSelf failed: " + t.getMessage());
+            }
+        }
+        return false;
+    }
+
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         sConnected = true;
+        sInstance = this;
         Log.i(TAG, "PowerMenuAccessibilityService connected");
+    }
+
+    @Override
+    public boolean onUnbind(android.content.Intent intent) {
+        sConnected = false;
+        sInstance = null;
+        return super.onUnbind(intent);
     }
 
     @Override
@@ -160,6 +185,7 @@ public class PowerMenuAccessibilityService extends AccessibilityService {
     @Override
     public void onDestroy() {
         sConnected = false;
+        sInstance = null;
         super.onDestroy();
     }
 }

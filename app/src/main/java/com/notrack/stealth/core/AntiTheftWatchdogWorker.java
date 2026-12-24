@@ -73,4 +73,11 @@ public class AntiTheftWatchdogWorker extends Worker {
                 request
         );
     }
+
+    public static void cancel(@NonNull Context context) {
+        try {
+            WorkManager.getInstance(context.getApplicationContext()).cancelUniqueWork(WORK_NAME);
+        } catch (Throwable ignored) {
+        }
+    }
 }
