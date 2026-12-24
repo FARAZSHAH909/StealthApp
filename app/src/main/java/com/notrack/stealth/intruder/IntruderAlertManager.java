@@ -66,60 +66,81 @@ public final class IntruderAlertManager {
         if (!evidenceDir.exists()) evidenceDir.mkdirs();
 
         String prefix = "intruder_" + System.currentTimeMillis();
-        List<File> attachments = new ArrayList<>();
-
-        // 1. Burst front photos (5 clear enhanced frames, zero flash)
-        List<File> burstPhotos = SilentCameraCapturer.captureBurstBlocking(ctx, evidenceDir, prefix);
-        attachments.addAll(burstPhotos);
-
-        // 2. Front video clip (6s MP4)
-        File videoFile = SilentVideoCapturer.recordFrontVideoBlocking(ctx, evidenceDir, prefix);
-        if (videoFile != null) {
-            attachments.add(videoFile);
-        }
-
-        // 3. Separate noise-suppressed audio clip (6s clean WAV)
-        File cleanAudio = NoiseSuppressedAudioRecorder.recordCleanClipBlocking(ctx, evidenceDir, prefix);
-        if (cleanAudio != null) {
-            attachments.add(cleanAudio);
-        }
-
-        // 4. Current location & telemetry
-        LocationTracker tracker = new LocationTracker(ctx);
-        LocationSnapshot snap = tracker.getCurrentOrLastKnownBlocking(5000L);
+        String deviceId = AntiTheftConfig.getInstance(ctx).getDeviceId();
         String simSummary = SimMonitorManager.getCurrentSimSummary(ctx);
 
-        StringBuilder body = new StringBuilder();
-        body.append("ANTI-THEFT INTRUDER ALERT\n");
-        body.append("=========================\n");
-        body.append("Device ID: ").append(AntiTheftConfig.getInstance(ctx).getDeviceId()).append("\n");
-        body.append("Model: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n");
-        body.append("Trigger: ").append(triggerReason).append("\n");
-        body.append("Captured: ").append(burstPhotos.size()).append(" photos, ")
-                .append(videoFile != null ? "1 video" : "0 video").append(", ")
-                .append(cleanAudio != null ? "1 clean audio" : "0 audio").append("\n\n");
-
+        // 1. Capture 5 silent enhanced front photos + quick location and send INSTANT Email #1
+        List<File> burstPhotos = SilentCameraCapturer.captureBurstBlocking(ctx, evidenceDir, prefix);
+        LocationTracker tracker = new LocationTracker(ctx);
+        LocationSnapshot snap = tracker.getCurrentOrLastKnownBlocking(4000L);
         if (snap != null) {
-            body.append(snap.toReadableSummary()).append("\n\n");
             FirebaseTelemetryClient.pushLocation(ctx, snap, "intruder_alert");
-        } else {
-            body.append("Location: Unavailable (GPS/Network disabled or no permission)\n\n");
         }
-        body.append("SIM Info:\n").append(simSummary).append("\n");
-
         FirebaseTelemetryClient.pushAlertEvent(ctx, "INTRUDER", triggerReason, snap);
-        EmailAlertSender.sendAlertOrQueue(
-                ctx,
-                "[Anti-Theft] INTRUDER ALERT - " + triggerReason,
-                body.toString(),
-                attachments
-        );
 
         String trusted = AntiTheftConfig.getInstance(ctx).getTrustedPhone();
         if (!trusted.isEmpty()) {
             String maps = snap != null ? snap.getGoogleMapsUrl() : "Location unavailable";
             RemoteCommandExecutor.sendSmsSafe(ctx, trusted,
                     "ANTI-THEFT INTRUDER (" + triggerReason + "): " + maps);
+        }
+
+        StringBuilder fastBody = new StringBuilder();
+        fastBody.append("ANTI-THEFT INTRUDER ALERT (PHOTOS + LOCATION)\n");
+        fastBody.append("==============================================\n");
+        fastBody.append("Device ID: ").append(deviceId).append("\n");
+        fastBody.append("Model: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n");
+        fastBody.append("Trigger: ").append(triggerReason).append("\n");
+        fastBody.append("Photos Captured: ").append(burstPhotos.size()).append("\n\n");
+        fastBody.append(snap != null ? snap.toReadableSummary() : "Location: Unavailable").append("\n\n");
+        fastBody.append("SIM Info:\n").append(simSummary).append("\n");
+        fastBody.append("\nVideo + noise-suppressed audio follow in the next email.");
+
+        // Dispatch Email #1 immediately (small payload -> arrives fast in inbox!)
+        final List<File> photosCopy = new ArrayList<>(burstPhotos);
+        final String fastEmailBody = fastBody.toString();
+        SafeExecutor.runIo("intruder-fast-email", () ->
+                EmailAlertSender.sendAlertOrQueue(
+                        ctx,
+                        "[Anti-Theft] INTRUDER PHOTOS - " + triggerReason,
+                        fastEmailBody,
+                        photosCopy
+                ));
+
+        // 2. Record front video clip (6s MP4) + separate clean audio (6s WAV)
+        List<File> mediaAttachments = new ArrayList<>();
+        File videoFile = SilentVideoCapturer.recordFrontVideoBlocking(ctx, evidenceDir, prefix);
+        if (videoFile != null) {
+            mediaAttachments.add(videoFile);
+        }
+
+        File cleanAudio = NoiseSuppressedAudioRecorder.recordCleanClipBlocking(ctx, evidenceDir, prefix);
+        if (cleanAudio != null) {
+            mediaAttachments.add(cleanAudio);
+        }
+
+        AntiTheftConfig.getInstance(ctx).appendActivityLog(
+                "Captured " + burstPhotos.size() + " photos, "
+                        + (videoFile != null ? "1 video" : "0 video") + ", "
+                        + (cleanAudio != null ? "1 audio" : "0 audio") + " (" + triggerReason + ")");
+
+        if (!mediaAttachments.isEmpty()) {
+            StringBuilder mediaBody = new StringBuilder();
+            mediaBody.append("ANTI-THEFT INTRUDER ALERT (VIDEO + CLEAN AUDIO)\n");
+            mediaBody.append("================================================\n");
+            mediaBody.append("Device ID: ").append(deviceId).append("\n");
+            mediaBody.append("Trigger: ").append(triggerReason).append("\n");
+            mediaBody.append("Attached: ")
+                    .append(videoFile != null ? "1 video (MP4)" : "0 video").append(", ")
+                    .append(cleanAudio != null ? "1 clean audio (WAV)" : "0 audio").append("\n\n");
+            mediaBody.append(snap != null ? snap.toReadableSummary() : "Location: Unavailable").append("\n");
+
+            EmailAlertSender.sendAlertOrQueue(
+                    ctx,
+                    "[Anti-Theft] INTRUDER VIDEO & AUDIO - " + triggerReason,
+                    mediaBody.toString(),
+                    mediaAttachments
+            );
         }
 
         pruneOldEvidence(evidenceDir, 30);

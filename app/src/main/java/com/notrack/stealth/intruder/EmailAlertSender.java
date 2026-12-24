@@ -175,10 +175,10 @@ public final class EmailAlertSender {
 
             conn = (HttpURLConnection) new URL(webhookUrl).openConnection();
             conn.setRequestMethod("POST");
-            conn.setInstanceFollowRedirects(true);
+            conn.setInstanceFollowRedirects(false);
             conn.setDoOutput(true);
-            conn.setConnectTimeout(15_000);
-            conn.setReadTimeout(35_000);
+            conn.setConnectTimeout(20_000);
+            conn.setReadTimeout(60_000);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
 
             byte[] outBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
@@ -188,16 +188,37 @@ public final class EmailAlertSender {
             }
 
             int code = conn.getResponseCode();
-            InputStream is = code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream();
-            String resp = is != null ? readStream(is) : "";
+            String resp = "";
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                // Google Apps Script executes doPost() and returns 302 -> GET echo URL for JSON result
+                String redirectUrl = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (redirectUrl != null && !redirectUrl.isEmpty()) {
+                    conn = (HttpURLConnection) new URL(redirectUrl).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(15_000);
+                    conn.setReadTimeout(20_000);
+                    code = conn.getResponseCode();
+                    InputStream ris = code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream();
+                    resp = ris != null ? readStream(ris) : "";
+                }
+            } else {
+                InputStream is = code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream();
+                resp = is != null ? readStream(is) : "";
+            }
+
             boolean ok = code >= 200 && code < 300 && !resp.contains("\"ok\":false");
             if (ok) {
+                cfg.appendActivityLog("Email sent (" + attachments.size() + " files): " + subject);
                 Log.i(TAG, "Alert delivered passwordlessly via Google Apps Script: " + subject);
             } else {
+                String shortErr = resp.length() > 90 ? resp.substring(0, 90) : resp;
+                cfg.appendActivityLog("Email failed (HTTP " + code + "): " + shortErr);
                 Log.w(TAG, "Apps Script HTTP " + code + ": " + resp);
             }
             return ok;
         } catch (Throwable t) {
+            cfg.appendActivityLog("Email error: " + t.getMessage());
             Log.e(TAG, "Apps Script relay failed: " + t.getMessage(), t);
             return false;
         } finally {
