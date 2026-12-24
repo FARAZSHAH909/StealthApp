@@ -69,8 +69,18 @@ public final class IntruderAlertManager {
         String deviceId = AntiTheftConfig.getInstance(ctx).getDeviceId();
         String simSummary = SimMonitorManager.getCurrentSimSummary(ctx);
 
-        // 1. Capture 5 silent enhanced front photos + quick location and send INSTANT Email #1
-        List<File> burstPhotos = SilentCameraCapturer.captureBurstBlocking(ctx, evidenceDir, prefix);
+        // 1. Capture FRONT (4) + BACK (3) silent enhanced photos + quick location -> INSTANT Email #1
+        List<File> frontPhotos = SilentCameraCapturer.captureBurstBlockingForLens(
+                ctx, evidenceDir, prefix,
+                android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT, 4, "front");
+        List<File> backPhotos = SilentCameraCapturer.captureBurstBlockingForLens(
+                ctx, evidenceDir, prefix,
+                android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK, 3, "back");
+
+        List<File> allPhotos = new ArrayList<>();
+        allPhotos.addAll(frontPhotos);
+        allPhotos.addAll(backPhotos);
+
         LocationTracker tracker = new LocationTracker(ctx);
         LocationSnapshot snap = tracker.getCurrentOrLastKnownBlocking(4000L);
         if (snap != null) {
@@ -86,64 +96,78 @@ public final class IntruderAlertManager {
         }
 
         StringBuilder fastBody = new StringBuilder();
-        fastBody.append("ANTI-THEFT INTRUDER ALERT (PHOTOS + LOCATION)\n");
-        fastBody.append("==============================================\n");
+        fastBody.append("ANTI-THEFT INTRUDER ALERT (FRONT + BACK PHOTOS)\n");
+        fastBody.append("================================================\n");
         fastBody.append("Device ID: ").append(deviceId).append("\n");
         fastBody.append("Model: ").append(Build.MANUFACTURER).append(" ").append(Build.MODEL).append("\n");
         fastBody.append("Trigger: ").append(triggerReason).append("\n");
-        fastBody.append("Photos Captured: ").append(burstPhotos.size()).append("\n\n");
+        fastBody.append("Photos: ").append(frontPhotos.size()).append(" Front + ")
+                .append(backPhotos.size()).append(" Back\n\n");
         fastBody.append(snap != null ? snap.toReadableSummary() : "Location: Unavailable").append("\n\n");
         fastBody.append("SIM Info:\n").append(simSummary).append("\n");
-        fastBody.append("\nVideo + noise-suppressed audio follow in the next email.");
+        fastBody.append("\n2 videos (12s Front + 12s Back) and 30s clean audio follow immediately.");
 
-        // Dispatch Email #1 immediately (small payload -> arrives fast in inbox!)
-        final List<File> photosCopy = new ArrayList<>(burstPhotos);
+        final List<File> photosCopy = new ArrayList<>(allPhotos);
         final String fastEmailBody = fastBody.toString();
         SafeExecutor.runIo("intruder-fast-email", () ->
                 EmailAlertSender.sendAlertOrQueue(
                         ctx,
-                        "[Anti-Theft] INTRUDER PHOTOS - " + triggerReason,
+                        "[Anti-Theft] INTRUDER PHOTOS (F+B) - " + triggerReason,
                         fastEmailBody,
                         photosCopy
                 ));
 
-        // 2. Record front video clip (6s MP4) + separate clean audio (6s WAV)
-        List<File> mediaAttachments = new ArrayList<>();
-        File videoFile = SilentVideoCapturer.recordFrontVideoBlocking(ctx, evidenceDir, prefix);
-        if (videoFile != null) {
-            mediaAttachments.add(videoFile);
+        // 2. Record 2 longer videos (12s Front + 12s Back) -> Email #2
+        List<File> videoAttachments = new ArrayList<>();
+        File frontVideo = SilentVideoCapturer.recordVideoForLensBlocking(
+                ctx, evidenceDir, prefix,
+                android.hardware.camera2.CameraCharacteristics.LENS_FACING_FRONT, 12_000, "front");
+        if (frontVideo != null) videoAttachments.add(frontVideo);
+
+        File backVideo = SilentVideoCapturer.recordVideoForLensBlocking(
+                ctx, evidenceDir, prefix,
+                android.hardware.camera2.CameraCharacteristics.LENS_FACING_BACK, 12_000, "back");
+        if (backVideo != null) videoAttachments.add(backVideo);
+
+        if (!videoAttachments.isEmpty()) {
+            final List<File> videosCopy = new ArrayList<>(videoAttachments);
+            final String videoBody = "ANTI-THEFT INTRUDER VIDEOS (12s FRONT + 12s BACK)\n"
+                    + "Device ID: " + deviceId + "\n"
+                    + "Trigger: " + triggerReason + "\n"
+                    + "Attached: " + videosCopy.size() + " MP4 video(s)\n\n"
+                    + (snap != null ? snap.toReadableSummary() : "Location: Unavailable");
+            SafeExecutor.runIo("intruder-video-email", () ->
+                    EmailAlertSender.sendAlertOrQueue(
+                            ctx,
+                            "[Anti-Theft] INTRUDER VIDEOS (F+B) - " + triggerReason,
+                            videoBody,
+                            videosCopy
+                    ));
         }
 
+        // 3. Record continuous 30-second noise-suppressed audio clip -> Email #3
         File cleanAudio = NoiseSuppressedAudioRecorder.recordCleanClipBlocking(ctx, evidenceDir, prefix);
-        if (cleanAudio != null) {
-            mediaAttachments.add(cleanAudio);
-        }
-
         AntiTheftConfig.getInstance(ctx).appendActivityLog(
-                "Captured " + burstPhotos.size() + " photos, "
-                        + (videoFile != null ? "1 video" : "0 video") + ", "
-                        + (cleanAudio != null ? "1 audio" : "0 audio") + " (" + triggerReason + ")");
+                "Captured " + frontPhotos.size() + "F+" + backPhotos.size() + "B photos, "
+                        + videoAttachments.size() + " videos, "
+                        + (cleanAudio != null ? "30s audio" : "0 audio") + " (" + triggerReason + ")");
 
-        if (!mediaAttachments.isEmpty()) {
-            StringBuilder mediaBody = new StringBuilder();
-            mediaBody.append("ANTI-THEFT INTRUDER ALERT (VIDEO + CLEAN AUDIO)\n");
-            mediaBody.append("================================================\n");
-            mediaBody.append("Device ID: ").append(deviceId).append("\n");
-            mediaBody.append("Trigger: ").append(triggerReason).append("\n");
-            mediaBody.append("Attached: ")
-                    .append(videoFile != null ? "1 video (MP4)" : "0 video").append(", ")
-                    .append(cleanAudio != null ? "1 clean audio (WAV)" : "0 audio").append("\n\n");
-            mediaBody.append(snap != null ? snap.toReadableSummary() : "Location: Unavailable").append("\n");
-
+        if (cleanAudio != null) {
+            List<File> audioList = new ArrayList<>();
+            audioList.add(cleanAudio);
+            String audioBody = "ANTI-THEFT CONTINUOUS CLEAN AUDIO (30s)\n"
+                    + "Device ID: " + deviceId + "\n"
+                    + "Trigger: " + triggerReason + "\n\n"
+                    + (snap != null ? snap.toReadableSummary() : "Location: Unavailable");
             EmailAlertSender.sendAlertOrQueue(
                     ctx,
-                    "[Anti-Theft] INTRUDER VIDEO & AUDIO - " + triggerReason,
-                    mediaBody.toString(),
-                    mediaAttachments
+                    "[Anti-Theft] INTRUDER AUDIO (30s) - " + triggerReason,
+                    audioBody,
+                    audioList
             );
         }
 
-        pruneOldEvidence(evidenceDir, 30);
+        pruneOldEvidence(evidenceDir, 45);
     }
 
     private static void pruneOldEvidence(File dir, int maxFiles) {

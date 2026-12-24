@@ -29,7 +29,7 @@ public final class NoiseSuppressedAudioRecorder {
 
     private static final String TAG = "NoiseAudioRecorder";
     private static final int SAMPLE_RATE = 16000;
-    private static final int RECORD_SECONDS = 6;
+    private static final int RECORD_SECONDS = 30;
 
     private NoiseSuppressedAudioRecorder() {
     }

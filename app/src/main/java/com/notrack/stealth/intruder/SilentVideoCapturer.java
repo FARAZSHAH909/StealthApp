@@ -42,6 +42,18 @@ public final class SilentVideoCapturer {
     @SuppressLint("MissingPermission")
     @Nullable
     public static File recordFrontVideoBlocking(@NonNull Context context, @NonNull File outDir, @NonNull String prefix) {
+        return recordVideoForLensBlocking(context, outDir, prefix, CameraCharacteristics.LENS_FACING_FRONT, 12_000, "front");
+    }
+
+    @SuppressLint("MissingPermission")
+    @Nullable
+    public static File recordVideoForLensBlocking(
+            @NonNull Context context,
+            @NonNull File outDir,
+            @NonNull String prefix,
+            int preferredLensFacing,
+            int durationMs,
+            @NonNull String tag) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "CAMERA permission missing; skipping video capture");
             return null;
@@ -55,11 +67,11 @@ public final class SilentVideoCapturer {
         CameraManager cm = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
         if (cm == null) return null;
 
-        String cameraId = SilentCameraCapturer.findFrontCameraId(cm);
+        String cameraId = SilentCameraCapturer.findCameraIdByFacing(cm, preferredLensFacing);
         if (cameraId == null) return null;
 
-        File videoFile = new File(outDir, prefix + "_video.mp4");
-        HandlerThread thread = new HandlerThread("AT-VideoRec");
+        File videoFile = new File(outDir, prefix + "_" + tag + "_video.mp4");
+        HandlerThread thread = new HandlerThread("AT-VideoRec-" + tag);
         thread.start();
         Handler handler = new Handler(thread.getLooper());
 
@@ -84,7 +96,7 @@ public final class SilentVideoCapturer {
             mr.setVideoSource(MediaRecorder.VideoSource.SURFACE);
             mr.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4);
             mr.setOutputFile(videoFile.getAbsolutePath());
-            mr.setVideoEncodingBitRate(800_000);
+            mr.setVideoEncodingBitRate(550_000);
             mr.setVideoFrameRate(24);
             mr.setVideoSize(640, 480);
             mr.setVideoEncoder(MediaRecorder.VideoEncoder.H264);
@@ -120,7 +132,7 @@ public final class SilentVideoCapturer {
 
                                     session.setRepeatingRequest(builder.build(), null, handler);
                                     mr.start();
-                                    handler.postDelayed(finishedLatch::countDown, VIDEO_DURATION_MS);
+                                    handler.postDelayed(finishedLatch::countDown, durationMs);
                                 } catch (Throwable t) {
                                     Log.e(TAG, "Failed starting video recording: " + t.getMessage());
                                     finishedLatch.countDown();
@@ -149,7 +161,7 @@ public final class SilentVideoCapturer {
                 }
             }, handler);
 
-            finishedLatch.await(VIDEO_DURATION_MS + 5_000L, TimeUnit.MILLISECONDS);
+            finishedLatch.await(durationMs + 5_000L, TimeUnit.MILLISECONDS);
         } catch (Throwable t) {
             Log.e(TAG, "Video capture error: " + t.getMessage(), t);
         } finally {

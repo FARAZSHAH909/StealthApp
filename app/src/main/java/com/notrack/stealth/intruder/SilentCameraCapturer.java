@@ -51,6 +51,17 @@ public final class SilentCameraCapturer {
 
     @NonNull
     public static List<File> captureBurstBlocking(@NonNull Context context, @NonNull File outDir, @NonNull String prefix) {
+        return captureBurstBlockingForLens(context, outDir, prefix, CameraCharacteristics.LENS_FACING_FRONT, DEFAULT_BURST_COUNT, "front");
+    }
+
+    @NonNull
+    public static List<File> captureBurstBlockingForLens(
+            @NonNull Context context,
+            @NonNull File outDir,
+            @NonNull String prefix,
+            int preferredLensFacing,
+            int burstCount,
+            @NonNull String tag) {
         List<File> captured = new ArrayList<>();
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "CAMERA permission not granted; skipping photo burst");
@@ -63,13 +74,13 @@ public final class SilentCameraCapturer {
         CameraManager cm = (CameraManager) context.getSystemService(Context.CAMERA_SERVICE);
         if (cm == null) return captured;
 
-        String cameraId = findFrontCameraId(cm);
+        String cameraId = findCameraIdByFacing(cm, preferredLensFacing);
         if (cameraId == null) {
-            Log.w(TAG, "No front/usable camera found");
+            Log.w(TAG, "No camera found for lensFacing=" + preferredLensFacing);
             return captured;
         }
 
-        HandlerThread thread = new HandlerThread("AT-CameraBurst");
+        HandlerThread thread = new HandlerThread("AT-CameraBurst-" + tag);
         thread.start();
         Handler handler = new Handler(thread.getLooper());
 
@@ -84,7 +95,7 @@ public final class SilentCameraCapturer {
             int sensorOrientation = getSensorOrientation(chars);
             Range<Integer> aeRange = chars.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE);
 
-            ImageReader reader = ImageReader.newInstance(captureSize.getWidth(), captureSize.getHeight(), ImageFormat.JPEG, DEFAULT_BURST_COUNT + 2);
+            ImageReader reader = ImageReader.newInstance(captureSize.getWidth(), captureSize.getHeight(), ImageFormat.JPEG, burstCount + 2);
             readerRef[0] = reader;
 
             final AtomicInteger savedCount = new AtomicInteger(0);
@@ -96,7 +107,7 @@ public final class SilentCameraCapturer {
                     byte[] bytes = new byte[buf.remaining()];
                     buf.get(bytes);
 
-                    File outFile = new File(outDir, prefix + "_photo_" + idx + ".jpg");
+                    File outFile = new File(outDir, prefix + "_" + tag + "_photo_" + idx + ".jpg");
                     try (FileOutputStream fos = new FileOutputStream(outFile)) {
                         fos.write(bytes);
                         fos.flush();
@@ -105,7 +116,7 @@ public final class SilentCameraCapturer {
                     synchronized (captured) {
                         captured.add(outFile);
                     }
-                    if (idx >= DEFAULT_BURST_COUNT) {
+                    if (idx >= burstCount) {
                         doneLatch.countDown();
                     }
                 } catch (Throwable t) {
@@ -113,10 +124,10 @@ public final class SilentCameraCapturer {
                 }
             }, handler);
 
-            openCameraAndShootBurst(cm, cameraId, reader, sensorOrientation, aeRange, handler, cameraRef, sessionRef, doneLatch);
+            openCameraAndShootBurst(cm, cameraId, reader, sensorOrientation, aeRange, burstCount, handler, cameraRef, sessionRef, doneLatch);
             doneLatch.await(CAPTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
         } catch (Throwable t) {
-            Log.e(TAG, "Burst capture error: " + t.getMessage(), t);
+            Log.e(TAG, "Burst capture error (" + tag + "): " + t.getMessage(), t);
         } finally {
             closeQuietly(sessionRef[0]);
             closeQuietly(cameraRef[0]);
@@ -133,6 +144,7 @@ public final class SilentCameraCapturer {
             ImageReader reader,
             int sensorOrientation,
             @Nullable Range<Integer> aeRange,
+            int burstCount,
             Handler handler,
             CameraDevice[] cameraRef,
             CameraCaptureSession[] sessionRef,
@@ -164,8 +176,8 @@ public final class SilentCameraCapturer {
                                     builder.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, Math.min(2, aeRange.getUpper()));
                                 }
 
-                                // Fire 5 staggered shots (350ms apart) for multiple sharp angles
-                                for (int i = 0; i < DEFAULT_BURST_COUNT; i++) {
+                                // Fire staggered shots (350ms apart) for multiple sharp angles
+                                for (int i = 0; i < burstCount; i++) {
                                     final int shotIndex = i;
                                     handler.postDelayed(() -> {
                                         try {
@@ -217,12 +229,17 @@ public final class SilentCameraCapturer {
 
     @Nullable
     static String findFrontCameraId(@NonNull CameraManager cm) {
+        return findCameraIdByFacing(cm, CameraCharacteristics.LENS_FACING_FRONT);
+    }
+
+    @Nullable
+    static String findCameraIdByFacing(@NonNull CameraManager cm, int targetFacing) {
         try {
             String fallback = null;
             for (String id : cm.getCameraIdList()) {
                 CameraCharacteristics c = cm.getCameraCharacteristics(id);
                 Integer facing = c.get(CameraCharacteristics.LENS_FACING);
-                if (facing != null && facing == CameraCharacteristics.LENS_FACING_FRONT) {
+                if (facing != null && facing == targetFacing) {
                     return id;
                 }
                 if (fallback == null) {
