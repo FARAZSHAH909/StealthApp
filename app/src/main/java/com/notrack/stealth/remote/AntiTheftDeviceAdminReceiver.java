@@ -1,0 +1,103 @@
+package com.notrack.stealth.remote;
+
+import android.app.admin.DeviceAdminReceiver;
+import android.app.admin.DevicePolicyManager;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.os.UserHandle;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+
+import com.notrack.stealth.config.AntiTheftConfig;
+import com.notrack.stealth.location.AntiTheftMonitorService;
+
+/**
+ * Device Administrator receiver providing:
+ *  - Immediate silent intruder evidence capture on system lockscreen password failures
+ *  - Remote instant device lock (DevicePolicyManager.lockNow)
+ *  - Remote factory data wipe when explicitly enabled by the owner
+ */
+public class AntiTheftDeviceAdminReceiver extends DeviceAdminReceiver {
+
+    private static final String TAG = "AntiTheftDeviceAdmin";
+
+    @NonNull
+    public static ComponentName getComponentName(@NonNull Context context) {
+        return new ComponentName(context.getApplicationContext(), AntiTheftDeviceAdminReceiver.class);
+    }
+
+    public static boolean isAdminActive(@NonNull Context context) {
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+            return dpm != null && dpm.isAdminActive(getComponentName(context));
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    public static boolean lockDevice(@NonNull Context context) {
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+            if (dpm != null && dpm.isAdminActive(getComponentName(context))) {
+                dpm.lockNow();
+                Log.i(TAG, "Device locked via DevicePolicyManager");
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "lockDevice failed: " + t.getMessage());
+        }
+        return false;
+    }
+
+    public static boolean wipeDeviceIfAuthorized(@NonNull Context context) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        if (!cfg.isRemoteWipeEnabled()) {
+            Log.w(TAG, "Remote wipe blocked: disabled in settings");
+            return false;
+        }
+        try {
+            DevicePolicyManager dpm = (DevicePolicyManager) context.getSystemService(Context.DEVICE_POLICY_SERVICE);
+            if (dpm != null && dpm.isAdminActive(getComponentName(context))) {
+                Log.w(TAG, "Executing authorized remote factory wipe");
+                dpm.wipeData(0);
+                return true;
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "wipeDevice failed: " + t.getMessage());
+        }
+        return false;
+    }
+
+    @Override
+    public void onEnabled(@NonNull Context context, @NonNull Intent intent) {
+        super.onEnabled(context, intent);
+        Log.i(TAG, "Device Admin enabled");
+    }
+
+    @Override
+    public void onDisabled(@NonNull Context context, @NonNull Intent intent) {
+        super.onDisabled(context, intent);
+        Log.w(TAG, "Device Admin disabled");
+    }
+
+    @Override
+    public void onPasswordFailed(@NonNull Context context, @NonNull Intent intent, @NonNull UserHandle user) {
+        super.onPasswordFailed(context, intent, user);
+        handleLockscreenPasswordFailure(context);
+    }
+
+    @Override
+    public void onPasswordFailed(@NonNull Context context, @NonNull Intent intent) {
+        super.onPasswordFailed(context, intent);
+        handleLockscreenPasswordFailure(context);
+    }
+
+    private void handleLockscreenPasswordFailure(@NonNull Context context) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        if (!cfg.isProtectionArmed()) return;
+        Log.w(TAG, "System lockscreen password failed — triggering intruder capture");
+        AntiTheftMonitorService.triggerIntruderCapture(context, "System Lockscreen Wrong Password");
+    }
+}

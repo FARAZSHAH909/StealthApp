@@ -14,11 +14,24 @@ android {
         versionName "1.0"
         manifestPlaceholders = [appName: "Anti-Theft Base"]
         buildConfigField "String", "UPDATE_FEED_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_antitheft.json"'
+        buildConfigField "String", "ANTITHEFT_RTDB_URL", '"https://stealthapp-50da2-default-rtdb.firebaseio.com"'
         buildConfigField "String", "ENVIRONMENT_NAME", '"AntiTheftBase"'
     }
 
     buildFeatures {
         buildConfig = true
+    }
+
+    packaging {
+        resources {
+            excludes += [
+                'META-INF/NOTICE.md',
+                'META-INF/LICENSE.md',
+                'META-INF/NOTICE',
+                'META-INF/LICENSE',
+                'META-INF/DEPENDENCIES'
+            ]
+        }
     }
 
     signingConfigs {
@@ -67,8 +80,13 @@ dependencies {
     implementation libs.appcompat
     implementation libs.material
     implementation libs.work.runtime
+    implementation libs.play.services.location
+    implementation libs.security.crypto
+    implementation libs.android.mail
+    implementation libs.android.activation
 
     testImplementation libs.junit
+    testImplementation 'org.json:json:20240303'
     androidTestImplementation libs.espresso.core
     androidTestImplementation libs.ext.junit
 }

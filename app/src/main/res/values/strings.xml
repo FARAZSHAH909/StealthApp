@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Anti-Theft Base</string>
+    <string name="device_admin_description">Allows Anti-Theft Guard to detect failed lockscreen attempts, lock the device remotely, and wipe device data if authorized.</string>
+    <string name="accessibility_power_guard_description">Detects the system power menu when Anti-Theft Guard is armed and activates the PIN-protected Fake Shutdown screen.</string>
 </resources>

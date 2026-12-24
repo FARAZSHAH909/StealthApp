@@ -5,11 +5,16 @@ import android.content.Context;
 import android.content.Intent;
 import android.util.Log;
 
+import com.notrack.stealth.config.AntiTheftConfig;
+import com.notrack.stealth.core.AntiTheftWatchdogWorker;
+import com.notrack.stealth.location.AntiTheftMonitorService;
+import com.notrack.stealth.shutdown.FakeShutdownActivity;
 import com.notrack.stealth.update.UpdateCheckWorker;
 import com.notrack.stealth.update.UpdateManager;
 
 /**
- * Reschedules OTA update checks after device boot or package update.
+ * Reschedules OTA update checks and immediately resumes Anti-Theft background tracking,
+ * watchdog recovery, SIM monitoring, and Fake Shutdown lock state after device boot or package update.
  */
 public class BootReceiver extends BroadcastReceiver {
 
@@ -17,15 +22,31 @@ public class BootReceiver extends BroadcastReceiver {
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null || intent.getAction() == null) return;
+        if (context == null || intent == null || intent.getAction() == null) return;
         String action = intent.getAction();
         Log.i(TAG, "Received action: " + action);
 
         if (Intent.ACTION_BOOT_COMPLETED.equals(action)
+                || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
+                || "android.intent.action.QUICKBOOT_POWERON".equals(action)
+                || "com.htc.intent.action.QUICKBOOT_POWERON".equals(action)
                 || "com.notrack.stealth.ACTION_CHECK_UPDATE".equals(action)) {
+
+            // 1. Preserve existing OTA update checks
             UpdateCheckWorker.schedulePeriodic(context);
             UpdateManager.checkForUpdateAsync(context);
+
+            // 2. Resume Anti-Theft Guard immediately if armed
+            AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+            if (cfg.isProtectionArmed()) {
+                AntiTheftWatchdogWorker.schedulePeriodic(context);
+                AntiTheftMonitorService.startProtection(context);
+                AntiTheftMonitorService.dispatchSimAlert(context);
+                if (cfg.isFakeShutdownActive()) {
+                    FakeShutdownActivity.launch(context);
+                }
+            }
         }
     }
 }

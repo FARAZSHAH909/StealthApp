@@ -1,0 +1,218 @@
+package com.notrack.stealth.remote;
+
+import android.content.Context;
+import android.os.Build;
+import android.util.Log;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.notrack.stealth.config.AntiTheftConfig;
+import com.notrack.stealth.core.NetworkUtils;
+import com.notrack.stealth.location.LocationSnapshot;
+
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Iterator;
+import java.util.List;
+
+/**
+ * TLS-only HTTPS REST client for Firebase Realtime Database (`stealthapp-50da2-default-rtdb.firebaseio.com`).
+ * Zero paid SDK/backend costs: syncs live device location, alerts, heartbeat, and polls remote commands.
+ */
+public final class FirebaseTelemetryClient {
+
+    private static final String TAG = "FirebaseTelemetry";
+    private static final String NODE_ROOT = "antitheft_devices";
+
+    public static final class RemoteCommand {
+        @NonNull public final String id;
+        @NonNull public final String action;
+        @NonNull public final String status;
+
+        public RemoteCommand(@NonNull String id, @NonNull String action, @NonNull String status) {
+            this.id = id;
+            this.action = action;
+            this.status = status;
+        }
+    }
+
+    private FirebaseTelemetryClient() {
+    }
+
+    public static void pushLocation(@NonNull Context context, @NonNull LocationSnapshot snap, @NonNull String trigger) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        try {
+            JSONObject payload = snap.toJson();
+            payload.put("trigger", trigger);
+            payload.put("device_id", cfg.getDeviceId());
+            payload.put("model", Build.MANUFACTURER + " " + Build.MODEL);
+            payload.put("armed", cfg.isProtectionArmed());
+            payload.put("fake_shutdown", cfg.isFakeShutdownActive());
+
+            String devicePath = NODE_ROOT + "/" + cfg.getDeviceId();
+            sendJson(cfg, "PUT", devicePath + "/location.json", payload.toString());
+            sendJson(cfg, "PUT", devicePath + "/history/" + snap.timestampMs + ".json", payload.toString());
+        } catch (Throwable t) {
+            Log.w(TAG, "pushLocation failed: " + t.getMessage());
+        }
+    }
+
+    public static void pushHeartbeat(@NonNull Context context) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        try {
+            JSONObject status = new JSONObject();
+            status.put("device_id", cfg.getDeviceId());
+            status.put("model", Build.MANUFACTURER + " " + Build.MODEL);
+            status.put("armed", cfg.isProtectionArmed());
+            status.put("fake_shutdown", cfg.isFakeShutdownActive());
+            status.put("siren_active", SirenManager.isRunning());
+            status.put("battery_pct", NetworkUtils.getBatteryPercentage(context));
+            status.put("network", NetworkUtils.getNetworkTransportLabel(context));
+            status.put("last_seen", System.currentTimeMillis());
+
+            sendJson(cfg, "PATCH", NODE_ROOT + "/" + cfg.getDeviceId() + "/status.json", status.toString());
+        } catch (Throwable t) {
+            Log.w(TAG, "pushHeartbeat failed: " + t.getMessage());
+        }
+    }
+
+    public static void pushAlertEvent(
+            @NonNull Context context,
+            @NonNull String type,
+            @NonNull String details,
+            @Nullable LocationSnapshot snap) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        try {
+            long ts = System.currentTimeMillis();
+            JSONObject alert = new JSONObject();
+            alert.put("type", type);
+            alert.put("details", details);
+            alert.put("timestamp", ts);
+            alert.put("battery_pct", NetworkUtils.getBatteryPercentage(context));
+            if (snap != null) {
+                alert.put("lat", snap.latitude);
+                alert.put("lng", snap.longitude);
+                alert.put("maps_url", snap.getGoogleMapsUrl());
+            }
+            sendJson(cfg, "PUT", NODE_ROOT + "/" + cfg.getDeviceId() + "/alerts/" + ts + ".json", alert.toString());
+        } catch (Throwable t) {
+            Log.w(TAG, "pushAlertEvent failed: " + t.getMessage());
+        }
+    }
+
+    @NonNull
+    public static List<RemoteCommand> fetchPendingCommands(@NonNull Context context) {
+        List<RemoteCommand> list = new ArrayList<>();
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        String body = sendJson(cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/commands.json", null);
+        if (body == null || body.isEmpty() || "null".equalsIgnoreCase(body.trim())) {
+            return list;
+        }
+
+        try {
+            JSONObject root = new JSONObject(body);
+            Iterator<String> keys = root.keys();
+            while (keys.hasNext()) {
+                String id = keys.next();
+                Object val = root.opt(id);
+                if (val instanceof JSONObject) {
+                    JSONObject cmd = (JSONObject) val;
+                    String action = cmd.optString("action", "");
+                    String status = cmd.optString("status", "pending");
+                    if (!action.isEmpty() && "pending".equalsIgnoreCase(status)) {
+                        list.add(new RemoteCommand(id, action, status));
+                    }
+                } else if (val instanceof String) {
+                    // Support simple shorthand: { "cmd1": "SIREN" }
+                    list.add(new RemoteCommand(id, (String) val, "pending"));
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "fetchPendingCommands parse error: " + t.getMessage());
+        }
+        return list;
+    }
+
+    public static void markCommandExecuted(@NonNull Context context, @NonNull String cmdId, @NonNull String resultMessage) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        try {
+            JSONObject patch = new JSONObject();
+            patch.put("status", "executed");
+            patch.put("result", resultMessage);
+            patch.put("executed_at", System.currentTimeMillis());
+            sendJson(cfg, "PATCH", NODE_ROOT + "/" + cfg.getDeviceId() + "/commands/" + cmdId + ".json", patch.toString());
+        } catch (Throwable t) {
+            Log.w(TAG, "markCommandExecuted error: " + t.getMessage());
+        }
+    }
+
+    @Nullable
+    private static String sendJson(
+            @NonNull AntiTheftConfig cfg,
+            @NonNull String method,
+            @NonNull String path,
+            @Nullable String jsonBody) {
+        HttpURLConnection conn = null;
+        try {
+            String baseUrl = cfg.getRtdbBaseUrl();
+            if (!baseUrl.startsWith("https://")) {
+                Log.e(TAG, "Blocked non-HTTPS RTDB URL: " + baseUrl);
+                return null;
+            }
+            String token = cfg.getRtdbAuthToken();
+            String fullUrl = baseUrl + "/" + path + (token.isEmpty() ? "" : "?auth=" + token);
+
+            conn = (HttpURLConnection) new URL(fullUrl).openConnection();
+            if ("PATCH".equalsIgnoreCase(method)) {
+                conn.setRequestMethod("POST");
+                conn.setRequestProperty("X-HTTP-Method-Override", "PATCH");
+            } else {
+                conn.setRequestMethod(method);
+            }
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Accept", "application/json");
+
+            if (jsonBody != null) {
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                try (OutputStream os = conn.getOutputStream()) {
+                    os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+                    os.flush();
+                }
+            }
+
+            int code = conn.getResponseCode();
+            InputStream is = code >= 200 && code < 300 ? conn.getInputStream() : conn.getErrorStream();
+            if (is == null) return null;
+
+            BufferedReader reader = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            String line;
+            while ((line = reader.readLine()) != null) {
+                sb.append(line);
+            }
+            reader.close();
+
+            if (code >= 200 && code < 300) {
+                return sb.toString();
+            }
+            Log.w(TAG, "Firebase HTTP " + code + " on " + path + ": " + sb);
+            return null;
+        } catch (Throwable t) {
+            Log.w(TAG, "Firebase request error (" + method + " " + path + "): " + t.getMessage());
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+}

@@ -1,0 +1,76 @@
+package com.notrack.stealth;
+
+import com.notrack.stealth.config.PasswordCrypto;
+import com.notrack.stealth.core.NetworkUtils;
+import com.notrack.stealth.location.LocationSnapshot;
+import com.notrack.stealth.remote.SmsCommandReceiver;
+import com.notrack.stealth.sim.SimSnapshot;
+
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.Collections;
+
+import static org.junit.Assert.*;
+
+/**
+ * Unit tests covering cryptography, SMS remote command parsing,
+ * SIM snapshot diffing, location serialization, and phone number normalization.
+ */
+public class AntiTheftUnitTest {
+
+    @Test
+    public void passwordCryptoVerifiesCorrectly() {
+        String salt1 = PasswordCrypto.generateSalt();
+        String salt2 = PasswordCrypto.generateSalt();
+        assertNotEquals(salt1, salt2);
+
+        String hash = PasswordCrypto.hashSecret("4829", salt1);
+        assertFalse(hash.isEmpty());
+        assertTrue(PasswordCrypto.verifySecret("4829", hash, salt1));
+        assertFalse(PasswordCrypto.verifySecret("0000", hash, salt1));
+        assertFalse(PasswordCrypto.verifySecret("4829", hash, salt2));
+    }
+
+    @Test
+    public void smsCommandParserHandlesValidAndInvalidFormats() {
+        SmsCommandReceiver.ParsedCommand cmd = SmsCommandReceiver.parseCommandMessage("  at#9911#SIREN  ");
+        assertNotNull(cmd);
+        assertEquals("9911", cmd.pin);
+        assertEquals("SIREN", cmd.action);
+
+        assertNull(SmsCommandReceiver.parseCommandMessage("Hello there"));
+        assertNull(SmsCommandReceiver.parseCommandMessage("AT##LOCK"));
+        assertNull(SmsCommandReceiver.parseCommandMessage("AT#1234"));
+        assertNull(SmsCommandReceiver.parseCommandMessage(null));
+    }
+
+    @Test
+    public void simSnapshotDetectsReplacementAndRoundTrips() {
+        SimSnapshot baseline = new SimSnapshot(5, Collections.singletonList(
+                new SimSnapshot.SlotInfo(0, 12, "Jazz", "+923001112233", "410-01")
+        ));
+        SimSnapshot restored = SimSnapshot.fromJsonString(baseline.toJsonString());
+        assertFalse(restored.differsFrom(baseline));
+
+        SimSnapshot swapped = new SimSnapshot(5, Collections.singletonList(
+                new SimSnapshot.SlotInfo(0, 27, "Zong", "+923119998877", "410-04")
+        ));
+        assertTrue(swapped.differsFrom(baseline));
+    }
+
+    @Test
+    public void locationSnapshotFormatsMapsUrlAndSummary() {
+        LocationSnapshot snap = new LocationSnapshot(24.8607, 67.0011, 8.5f, "fused", 42, "CELLULAR", 1700000000000L);
+        assertEquals("https://maps.google.com/?q=24.860700,67.001100", snap.getGoogleMapsUrl());
+        assertTrue(snap.toReadableSummary().contains("42%"));
+        assertTrue(snap.toReadableSummary().contains("CELLULAR"));
+    }
+
+    @Test
+    public void phoneNormalizationMatchesLocalAndInternationalFormats() {
+        assertTrue(NetworkUtils.phoneMatches("+92 300-1234567", "03001234567"));
+        assertFalse(NetworkUtils.phoneMatches("+92 300-1234567", "03009999999"));
+        assertFalse(NetworkUtils.phoneMatches("", ""));
+    }
+}

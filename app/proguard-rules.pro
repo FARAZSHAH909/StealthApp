@@ -43,3 +43,16 @@
 -keep public class com.notrack.stealth.MainActivity { *; }
 -keep public class com.notrack.stealth.StealthService { *; }
 -keep public class com.notrack.stealth.StealthApp { *; }
+-keep class com.notrack.stealth.config.** { *; }
+-keep class com.notrack.stealth.core.** { *; }
+-keep class com.notrack.stealth.intruder.** { *; }
+-keep class com.notrack.stealth.sim.** { *; }
+-keep class com.notrack.stealth.shutdown.** { *; }
+
+# Preserve JavaMail (Gmail SMTP) classes
+-keep class javax.mail.** { *; }
+-keep class com.sun.mail.** { *; }
+-keep class javax.activation.** { *; }
+-dontwarn javax.mail.**
+-dontwarn com.sun.mail.**
+-dontwarn javax.activation.**
