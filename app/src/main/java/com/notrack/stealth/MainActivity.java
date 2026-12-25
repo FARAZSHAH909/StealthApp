@@ -100,6 +100,7 @@ public class MainActivity extends Activity {
     private boolean liveReceiverRegistered = false;
 
     private void checkHealthAndRefreshIfChanged() {
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
         String sig = com.notrack.stealth.core.PermissionHealthHelper.check(this).missingLabels().toString();
         if (lastUiHealthSig != null && !lastUiHealthSig.equals(sig)) {
             lastUiHealthSig = sig;
@@ -109,6 +110,20 @@ public class MainActivity extends Activity {
         } else if (lastUiHealthSig == null) {
             lastUiHealthSig = sig;
         }
+    }
+
+    private void openNotificationSettings() {
+        awaitingExternalIntent = true;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
+                startActivity(i);
+                return;
+            }
+        } catch (Throwable ignored) {
+        }
+        openAppInfoSettings();
     }
 
     private FrameLayout contentContainer;
@@ -130,6 +145,7 @@ public class MainActivity extends Activity {
             AntiTheftMonitorService.startRemoteListener(this);
         }
         renderTab(TAB_HOME);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
         UpdateManager.checkForUpdateAsync(this);
     }
 
@@ -137,6 +153,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         UpdateManager.setActivityInForeground(true);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
         lastUiHealthSig = com.notrack.stealth.core.PermissionHealthHelper.check(this).missingLabels().toString();
         liveHealthHandler.removeCallbacks(liveHealthTick);
         liveHealthHandler.postDelayed(liveHealthTick, 1500L);
@@ -336,7 +353,7 @@ public class MainActivity extends Activity {
             warnCard.setBackground(rounded("#1C1315", "#7F1D1D", 22, 1));
             boolean needDivider = false;
             if (!health.notificationsEnabled) {
-                addNavRow(warnCard, "Notifications Off", "Allow", false, v -> openAppInfoSettings());
+                addNavRow(warnCard, "Notifications Off", "Allow", false, v -> openNotificationSettings());
                 needDivider = true;
             }
             if (!health.smsGranted) {
@@ -765,6 +782,7 @@ public class MainActivity extends Activity {
             return;
         }
 
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
         Toast.makeText(this, "All guards & admin deactivated (standby)", Toast.LENGTH_SHORT).show();
         renderTab(TAB_SETTINGS);
     }
@@ -776,6 +794,7 @@ public class MainActivity extends Activity {
         cfg.setSimWatchdogEnabled(true);
         cfg.setRemoteControlEnabled(true);
         cfg.appendActivityLog("Guided restore started");
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
 
         if (!hasCoreRuntimePermissions()) {
             Toast.makeText(this, "Step 1/3: Tap Allow for required permissions", Toast.LENGTH_SHORT).show();
@@ -983,6 +1002,7 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_CORE_PERMISSIONS) SimMonitorManager.captureBaseline(this);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
         renderTab(currentTab);
     }
 

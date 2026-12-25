@@ -48,6 +48,8 @@ public class AntiTheftMonitorService extends Service {
 
     private static final String TAG = "AntiTheftMonitorService";
     private static final String CHANNEL_ID = "antitheft_guard_channel_v1";
+    public static final String ALERT_CHANNEL_ID = "antitheft_health_alerts_v2";
+    public static final int HEALTH_ALERT_NOTIFICATION_ID = 7099;
     private static final int NOTIFICATION_ID = 7001;
 
     public static final String ACTION_START_PROTECTION = "com.notrack.stealth.action.START_PROTECTION";
@@ -79,6 +81,8 @@ public class AntiTheftMonitorService extends Service {
     private final java.util.concurrent.atomic.AtomicBoolean commandPollInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private void triggerFastCommandPoll() {
+        // Always evaluate permission health immediately on every tick (never blocked by network I/O)
+        checkAndNotifyPermissionHealth(getApplicationContext());
         long now = System.currentTimeMillis();
         if (now - lastCommandPollMs < 4_000L) return;
         if (!commandPollInFlight.compareAndSet(false, true)) return;
@@ -90,7 +94,6 @@ public class AntiTheftMonitorService extends Service {
                     RemoteCommandExecutor.pollAndExecuteRemoteCommands(ctx);
                 }
                 com.notrack.stealth.remote.EmergencyRedirectTracker.syncAndTick(ctx);
-                checkAndNotifyPermissionHealth(ctx);
             } finally {
                 commandPollInFlight.set(false);
             }
@@ -326,49 +329,98 @@ public class AntiTheftMonitorService extends Service {
         mainHandler.post(fastCommandLoop);
     }
 
-    private volatile String lastMissingSignature = "";
+    private static volatile String lastMissingSignature = "";
 
-    private void checkAndNotifyPermissionHealth(@NonNull Context ctx) {
-        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
-        com.notrack.stealth.core.PermissionHealthHelper.Status h =
-                com.notrack.stealth.core.PermissionHealthHelper.check(ctx);
-        if (h.allOk()) {
-            if (!lastMissingSignature.isEmpty()) {
-                lastMissingSignature = "";
-                if (nm != null) nm.cancel(7099);
+    public static void ensureAlertChannel(@NonNull Context ctx) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            NotificationChannel existing = nm.getNotificationChannel(ALERT_CHANNEL_ID);
+            if (existing == null || existing.getImportance() < NotificationManager.IMPORTANCE_HIGH) {
+                NotificationChannel alertChannel = new NotificationChannel(
+                        ALERT_CHANNEL_ID,
+                        "Security Health Alerts",
+                        NotificationManager.IMPORTANCE_HIGH
+                );
+                alertChannel.setDescription("Urgent alerts when SMS, Location, GPS, or Notifications are disabled");
+                alertChannel.setShowBadge(true);
+                alertChannel.enableVibration(true);
+                alertChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                nm.createNotificationChannel(alertChannel);
             }
+        }
+    }
+
+    private static boolean isHealthNotificationActive(@NonNull NotificationManager nm) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false;
+        try {
+            android.service.notification.StatusBarNotification[] active = nm.getActiveNotifications();
+            if (active == null) return false;
+            for (android.service.notification.StatusBarNotification sbn : active) {
+                if (sbn != null && sbn.getId() == HEALTH_ALERT_NOTIFICATION_ID) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    public static void checkAndNotifyPermissionHealth(@NonNull Context ctx) {
+        Context app = ctx.getApplicationContext();
+        NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) return;
+
+        ensureAlertChannel(app);
+
+        com.notrack.stealth.core.PermissionHealthHelper.Status h =
+                com.notrack.stealth.core.PermissionHealthHelper.check(app);
+        if (h.allOk()) {
+            lastMissingSignature = "";
+            nm.cancel(HEALTH_ALERT_NOTIFICATION_ID);
             return;
         }
         if (!h.notificationsEnabled) {
-            // Cannot display a notification while Notifications itself is blocked; UI & Web show warning
+            // Cannot post while Notifications itself is disabled; UI & Web show warning.
+            // Clearing signature guarantees immediate re-post once user turns Notifications back ON.
             lastMissingSignature = "NOTIF_OFF";
             return;
         }
 
-        String missing = android.text.TextUtils.join(", ", h.missingLabels());
-        if (missing.equals(lastMissingSignature)) {
-            return; // Already showing this exact ongoing warning
+        java.util.List<String> missingItems = h.missingLabels();
+        String missing = android.text.TextUtils.join(", ", missingItems);
+        // Re-post immediately if missing list changed OR notification was dismissed / after reset
+        if (missing.equals(lastMissingSignature) && isHealthNotificationActive(nm)) {
+            return;
         }
         lastMissingSignature = missing;
 
         try {
-            Intent openIntent = new Intent(ctx, MainActivity.class);
+            Intent openIntent = new Intent(app, MainActivity.class);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 piFlags |= PendingIntent.FLAG_IMMUTABLE;
             }
-            PendingIntent pi = PendingIntent.getActivity(ctx, 7099, openIntent, piFlags);
+            PendingIntent pi = PendingIntent.getActivity(app, HEALTH_ALERT_NOTIFICATION_ID, openIntent, piFlags);
 
-            Notification warn = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+            String summaryLine = "Turn on: " + missing;
+            String detailLine = "Protection monitoring is degraded. Tap to restore: " + missing + ".";
+
+            Notification warn = new NotificationCompat.Builder(app, ALERT_CHANNEL_ID)
                     .setSmallIcon(R.drawable.ic_stat_shield)
-                    .setLargeIcon(com.notrack.stealth.update.UpdateManager.getAppIconBitmap(ctx))
-                    .setContentTitle("Action Required: Turn On " + missing)
-                    .setContentText("Tap to enable immediately so alerts & tracking stay active.")
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setLargeIcon(com.notrack.stealth.update.UpdateManager.getAppIconBitmap(app))
+                    .setContentTitle("Security Alert: Permissions Required")
+                    .setContentText(summaryLine)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(detailLine))
+                    .setPriority(NotificationCompat.PRIORITY_MAX)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setOngoing(true)
+                    .setOnlyAlertOnce(false)
                     .setContentIntent(pi)
                     .build();
-            if (nm != null) nm.notify(7099, warn);
+            nm.notify(HEALTH_ALERT_NOTIFICATION_ID, warn);
         } catch (Throwable ignored) {
         }
     }
@@ -471,6 +523,7 @@ public class AntiTheftMonitorService extends Service {
             channel.setShowBadge(false);
             channel.enableVibration(false);
             nm.createNotificationChannel(channel);
+            ensureAlertChannel(this);
         }
     }
 
