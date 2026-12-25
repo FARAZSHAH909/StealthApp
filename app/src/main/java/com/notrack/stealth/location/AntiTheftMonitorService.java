@@ -348,6 +348,8 @@ public class AntiTheftMonitorService extends Service {
                 alertChannel.enableVibration(true);
                 alertChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(alertChannel);
+                // Force fresh health alert evaluation after creating/upgrading the channel
+                lastMissingSignature = "";
             }
         }
     }

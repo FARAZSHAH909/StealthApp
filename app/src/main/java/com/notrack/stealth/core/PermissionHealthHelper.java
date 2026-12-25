@@ -60,6 +60,17 @@ public final class PermissionHealthHelper {
         boolean notifSysOk = false;
         try {
             notifSysOk = NotificationManagerCompat.from(app).areNotificationsEnabled();
+            if (notifSysOk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                android.app.NotificationManager nm =
+                        (android.app.NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    android.app.NotificationChannel ch = nm.getNotificationChannel(
+                            com.notrack.stealth.location.AntiTheftMonitorService.ALERT_CHANNEL_ID);
+                    if (ch != null && ch.getImportance() == android.app.NotificationManager.IMPORTANCE_NONE) {
+                        notifSysOk = false;
+                    }
+                }
+            }
         } catch (Throwable ignored) {
             notifSysOk = notifPermOk;
         }

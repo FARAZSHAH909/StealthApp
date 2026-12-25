@@ -128,6 +128,18 @@ public class MainActivity extends Activity {
         openAppInfoSettings();
     }
 
+    private void requestOrOpenNotificationPermission() {
+        AntiTheftMonitorService.ensureAlertChannel(this);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) {
+            awaitingExternalIntent = true;
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_POST_NOTIFICATIONS);
+            return;
+        }
+        openNotificationSettings();
+    }
+
     private FrameLayout contentContainer;
     private final TextView[] navItems = new TextView[4];
     private TextView mUpdateStatusView;
@@ -396,7 +408,7 @@ public class MainActivity extends Activity {
             warnCard.setBackground(rounded("#1C1315", "#7F1D1D", 22, 1));
             boolean needDivider = false;
             if (!health.notificationsEnabled) {
-                addNavRow(warnCard, "Notifications Off", "Allow", false, v -> openNotificationSettings());
+                addNavRow(warnCard, "Notifications Off", "Allow", false, v -> requestOrOpenNotificationPermission());
                 needDivider = true;
             }
             if (!health.smsGranted) {
@@ -462,6 +474,9 @@ public class MainActivity extends Activity {
         addSectionLabel(page, "SETUP CHECKLIST");
         LinearLayout list = groupCard();
         addNavRow(list, "Screen Lock", lockOk ? "Done" : "Required", lockOk, v -> openScreenLockSettings());
+        list.addView(hairline());
+        addNavRow(list, "Notifications", health.notificationsEnabled ? "Done" : "Tap to allow",
+                health.notificationsEnabled, v -> requestOrOpenNotificationPermission());
         list.addView(hairline());
         addNavRow(list, "Permissions", permsOk ? "Done" : "Tap to allow", permsOk, v -> requestCoreRuntimePermissions());
         list.addView(hairline());
@@ -1253,7 +1268,18 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_CORE_PERMISSIONS) SimMonitorManager.captureBaseline(this);
+        if (requestCode == REQ_CORE_PERMISSIONS) {
+            SimMonitorManager.captureBaseline(this);
+        }
+        if (requestCode == REQ_POST_NOTIFICATIONS) {
+            boolean granted = grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            AntiTheftMonitorService.ensureAlertChannel(this);
+            if (!granted) {
+                Toast.makeText(this, "Enable Notifications in system settings", Toast.LENGTH_SHORT).show();
+                openNotificationSettings();
+                return;
+            }
+        }
         AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
         renderTab(currentTab);
     }
