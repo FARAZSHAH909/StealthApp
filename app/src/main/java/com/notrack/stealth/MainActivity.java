@@ -82,6 +82,34 @@ public class MainActivity extends Activity {
     private boolean sessionAuthenticated = false;
     private boolean awaitingAppUnlock = false;
     private boolean awaitingExternalIntent = false;
+    private String lastUiHealthSig = null;
+    private final android.os.Handler liveHealthHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable liveHealthTick = new Runnable() {
+        @Override
+        public void run() {
+            checkHealthAndRefreshIfChanged();
+            liveHealthHandler.postDelayed(this, 1500L);
+        }
+    };
+    private final android.content.BroadcastReceiver liveLocationReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            checkHealthAndRefreshIfChanged();
+        }
+    };
+    private boolean liveReceiverRegistered = false;
+
+    private void checkHealthAndRefreshIfChanged() {
+        String sig = com.notrack.stealth.core.PermissionHealthHelper.check(this).missingLabels().toString();
+        if (lastUiHealthSig != null && !lastUiHealthSig.equals(sig)) {
+            lastUiHealthSig = sig;
+            if (currentTab == TAB_HOME) {
+                renderTab(TAB_HOME);
+            }
+        } else if (lastUiHealthSig == null) {
+            lastUiHealthSig = sig;
+        }
+    }
 
     private FrameLayout contentContainer;
     private final TextView[] navItems = new TextView[4];
@@ -102,6 +130,19 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         UpdateManager.setActivityInForeground(true);
+        lastUiHealthSig = com.notrack.stealth.core.PermissionHealthHelper.check(this).missingLabels().toString();
+        liveHealthHandler.removeCallbacks(liveHealthTick);
+        liveHealthHandler.postDelayed(liveHealthTick, 1500L);
+        if (!liveReceiverRegistered) {
+            try {
+                android.content.IntentFilter f = new android.content.IntentFilter();
+                f.addAction(android.location.LocationManager.PROVIDERS_CHANGED_ACTION);
+                f.addAction(android.location.LocationManager.MODE_CHANGED_ACTION);
+                registerReceiver(liveLocationReceiver, f);
+                liveReceiverRegistered = true;
+            } catch (Throwable ignored) {
+            }
+        }
         if (awaitingExternalIntent) {
             awaitingExternalIntent = false;
             sessionAuthenticated = true;
@@ -118,6 +159,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         UpdateManager.setActivityInForeground(false);
+        liveHealthHandler.removeCallbacks(liveHealthTick);
+        if (liveReceiverRegistered) {
+            try {
+                unregisterReceiver(liveLocationReceiver);
+            } catch (Throwable ignored) {
+            }
+            liveReceiverRegistered = false;
+        }
         if (!awaitingAppUnlock && !awaitingExternalIntent) {
             sessionAuthenticated = false;
         }

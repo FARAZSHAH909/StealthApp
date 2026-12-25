@@ -89,6 +89,7 @@ public class AntiTheftMonitorService extends Service {
                     RemoteCommandExecutor.pollAndExecuteRemoteCommands(ctx);
                 }
                 com.notrack.stealth.remote.EmergencyRedirectTracker.syncAndTick(ctx);
+                checkAndNotifyPermissionHealth(ctx);
             } finally {
                 commandPollInFlight.set(false);
             }
@@ -302,19 +303,32 @@ public class AntiTheftMonitorService extends Service {
         mainHandler.post(fastCommandLoop);
     }
 
-    private long lastHealthWarnMs = 0L;
+    private volatile String lastMissingSignature = "";
 
     private void checkAndNotifyPermissionHealth(@NonNull Context ctx) {
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
         com.notrack.stealth.core.PermissionHealthHelper.Status h =
                 com.notrack.stealth.core.PermissionHealthHelper.check(ctx);
-        if (h.allOk() || !h.notificationsEnabled) return;
+        if (h.allOk()) {
+            if (!lastMissingSignature.isEmpty()) {
+                lastMissingSignature = "";
+                if (nm != null) nm.cancel(7099);
+            }
+            return;
+        }
+        if (!h.notificationsEnabled) {
+            // Cannot display a notification while Notifications itself is blocked; UI & Web show warning
+            lastMissingSignature = "NOTIF_OFF";
+            return;
+        }
 
-        long now = System.currentTimeMillis();
-        if (now - lastHealthWarnMs < 15 * 60_000L) return;
-        lastHealthWarnMs = now;
+        String missing = android.text.TextUtils.join(", ", h.missingLabels());
+        if (missing.equals(lastMissingSignature)) {
+            return; // Already showing this exact ongoing warning
+        }
+        lastMissingSignature = missing;
 
         try {
-            String missing = android.text.TextUtils.join(", ", h.missingLabels());
             Intent openIntent = new Intent(ctx, MainActivity.class);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -326,12 +340,11 @@ public class AntiTheftMonitorService extends Service {
                     .setSmallIcon(R.drawable.ic_stat_shield)
                     .setLargeIcon(com.notrack.stealth.update.UpdateManager.getAppIconBitmap(ctx))
                     .setContentTitle("Action Required: Turn On " + missing)
-                    .setContentText("Tap to allow so anti-theft alerts & tracking stay active.")
+                    .setContentText("Tap to enable immediately so alerts & tracking stay active.")
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setAutoCancel(true)
+                    .setOngoing(true)
                     .setContentIntent(pi)
                     .build();
-            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) nm.notify(7099, warn);
         } catch (Throwable ignored) {
         }
@@ -390,6 +403,9 @@ public class AntiTheftMonitorService extends Service {
                             }
                         }
                     }
+                } else if (android.location.LocationManager.PROVIDERS_CHANGED_ACTION.equals(action)
+                        || android.location.LocationManager.MODE_CHANGED_ACTION.equals(action)) {
+                    checkAndNotifyPermissionHealth(context);
                 } else if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)) {
                     // Ensures Fake Shutdown stays over lockscreen if active
                     AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
@@ -403,6 +419,8 @@ public class AntiTheftMonitorService extends Service {
         filter.addAction(Intent.ACTION_BATTERY_CHANGED);
         filter.addAction(Intent.ACTION_SCREEN_ON);
         filter.addAction(Intent.ACTION_USER_PRESENT);
+        filter.addAction(android.location.LocationManager.PROVIDERS_CHANGED_ACTION);
+        filter.addAction(android.location.LocationManager.MODE_CHANGED_ACTION);
         registerReceiver(dynamicReceiver, filter);
         receiversRegistered = true;
     }
