@@ -118,13 +118,17 @@ public class PowerMenuAccessibilityService extends AccessibilityService {
         boolean isSystemPackage = pkgStr.contains("systemui")
                 || pkgStr.equals("android")
                 || pkgStr.contains("poweroff")
-                || pkgStr.contains("globalactions")
-                || pkgStr.contains("miui");
+                || pkgStr.contains("globalactions");
         if (!isSystemPackage) {
             return;
         }
 
-        // Fast-path: check window class name directly
+        // Only inspect actual window openings (prevents random triggers during normal app use)
+        if (event.getEventType() != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            return;
+        }
+
+        // Fast-path: check explicit power-menu window class name directly
         String cls = event.getClassName() != null ? event.getClassName().toString().toLowerCase(Locale.US) : "";
         for (String marker : POWER_CLASS_MARKERS) {
             if (cls.contains(marker)) {
@@ -137,12 +141,29 @@ public class PowerMenuAccessibilityService extends AccessibilityService {
         if (root == null) return;
 
         try {
-            if (containsPowerMenuText(root)) {
-                interceptWithFakeShutdown("text-match");
+            // Never inspect normal user apps, Settings, browsers, or our own app
+            CharSequence rootPkg = root.getPackageName();
+            String rootPkgStr = rootPkg != null ? rootPkg.toString().toLowerCase(Locale.US) : "";
+            if (rootPkgStr.equals(getPackageName().toLowerCase(Locale.US))
+                    || rootPkgStr.contains("settings")
+                    || rootPkgStr.contains("chrome")
+                    || rootPkgStr.contains("launcher")
+                    || rootPkgStr.contains("home")) {
                 return;
             }
+
             if (isDeviceLocked() && containsQuickSettingsText(root)) {
                 dismissNotificationShade();
+                return;
+            }
+
+            // Require system/overlay root AND 2+ distinct power menu keywords
+            boolean rootIsSystem = rootPkgStr.contains("systemui")
+                    || rootPkgStr.equals("android")
+                    || rootPkgStr.contains("poweroff")
+                    || rootPkgStr.contains("globalactions");
+            if (rootIsSystem && containsPowerMenuText(root)) {
+                interceptWithFakeShutdown("text-match:" + rootPkgStr);
             }
         } catch (Throwable t) {
             Log.w(TAG, "Power menu inspection error: " + t.getMessage());
@@ -194,16 +215,24 @@ public class PowerMenuAccessibilityService extends AccessibilityService {
     }
 
     private boolean containsPowerMenuText(AccessibilityNodeInfo root) {
+        boolean hasPowerOff = false;
+        boolean hasRestartOrOther = false;
         for (String kw : POWER_TEXT_KEYWORDS) {
             List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(kw);
             if (nodes != null && !nodes.isEmpty()) {
+                String low = kw.toLowerCase(Locale.US);
+                if (low.contains("power off") || low.contains("shut down")) {
+                    hasPowerOff = true;
+                } else {
+                    hasRestartOrOther = true;
+                }
                 for (AccessibilityNodeInfo n : nodes) {
                     n.recycle();
                 }
-                return true;
             }
         }
-        return false;
+        // Require BOTH a Power Off/Shut down label AND Restart/Reboot/Emergency to prevent false positives
+        return hasPowerOff && hasRestartOrOther;
     }
 
     @Override
