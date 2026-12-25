@@ -496,6 +496,9 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Pairing Key copied", Toast.LENGTH_SHORT).show();
         });
         dev.addView(hairline());
+        addNavRow(dev, "Emergency Web PIN", cfg.hasEmergencyWebPin() ? "Set" : "Tap to set",
+                cfg.hasEmergencyWebPin(), v -> showSetEmergencyWebPinDialog());
+        dev.addView(hairline());
         addNavRow(dev, "Copy Both (For Web Login)", "Copy", true, v -> {
             copyToClipboard("Anti-Theft Pair",
                     "Device ID: " + cfg.getDeviceId() + "\nPairing Key: " + cfg.getPairingKey());
@@ -981,6 +984,32 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_CORE_PERMISSIONS) SimMonitorManager.captureBaseline(this);
         renderTab(currentTab);
+    }
+
+    private void showSetEmergencyWebPinDialog() {
+        EditText input = new EditText(this);
+        input.setHint("Enter memorable 4–12 digit/char PIN");
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setPadding(48, 36, 48, 24);
+        new AlertDialog.Builder(this)
+                .setTitle("Emergency Web PIN")
+                .setMessage("Use this memorable PIN to unlock your Web Map Dashboard from any borrowed phone if your phone is lost.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Save PIN", (d, w) -> {
+                    String val = input.getText() != null ? input.getText().toString().trim() : "";
+                    if (val.length() < 4) {
+                        Toast.makeText(this, "PIN must be at least 4 characters", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
+                    cfg.setEmergencyWebPin(val);
+                    com.notrack.stealth.core.SafeExecutor.runIo("push-web-pin-hash", () ->
+                            com.notrack.stealth.remote.FirebaseTelemetryClient.pushHeartbeat(this));
+                    Toast.makeText(this, "Emergency Web PIN saved & synced", Toast.LENGTH_SHORT).show();
+                    renderTab(TAB_LOG);
+                })
+                .show();
     }
 
     private void copyToClipboard(String label, String text) {

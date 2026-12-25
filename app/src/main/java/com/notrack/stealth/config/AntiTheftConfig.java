@@ -23,6 +23,7 @@ public final class AntiTheftConfig {
 
     private static final String KEY_DEVICE_ID = "device_id";
     private static final String KEY_PAIRING_KEY = "device_pairing_key";
+    private static final String KEY_WEB_PIN = "device_web_pin";
     private static final String KEY_ARMED = "protection_armed";
     private static final String KEY_FAKE_SHUTDOWN_ENABLED = "fake_shutdown_enabled";
     private static final String KEY_FAKE_SHUTDOWN_ACTIVE = "fake_shutdown_active";
@@ -152,6 +153,21 @@ public final class AntiTheftConfig {
     @NonNull
     public String getPairingKeyHash() {
         return hashPairingKey(getPairingKey());
+    }
+
+    public void setEmergencyWebPin(@NonNull String pin) {
+        prefs.edit().putString(KEY_WEB_PIN, safeTrim(pin)).apply();
+    }
+
+    public boolean hasEmergencyWebPin() {
+        return !safeGet(KEY_WEB_PIN).isEmpty();
+    }
+
+    /** Normalized SHA-256 hex hash of the user's memorable Emergency Web PIN. */
+    @NonNull
+    public String getEmergencyWebPinHash() {
+        String pin = safeGet(KEY_WEB_PIN);
+        return pin.isEmpty() ? "" : hashPairingKey(pin);
     }
 
     @NonNull

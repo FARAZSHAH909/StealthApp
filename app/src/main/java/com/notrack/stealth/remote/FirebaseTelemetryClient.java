@@ -140,8 +140,12 @@ public final class FirebaseTelemetryClient {
             status.put("sms_ok", h.smsGranted);
             status.put("loc_ok", h.locationGranted);
             status.put("gps_on", h.gpsEnabled);
-            // Only the SHA-256 hash is published so Web Dashboard can verify ownership privately
+            // Only SHA-256 hashes are published so Web Dashboard can verify ownership privately
             status.put("pairing_key_hash", cfg.getPairingKeyHash());
+            String webPinHash = cfg.getEmergencyWebPinHash();
+            if (!webPinHash.isEmpty()) {
+                status.put("web_pin_hash", webPinHash);
+            }
 
             sendJson(cfg, "PATCH", NODE_ROOT + "/" + cfg.getDeviceId() + "/status.json", status.toString());
         } catch (Throwable t) {
