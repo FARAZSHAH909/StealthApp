@@ -62,6 +62,7 @@ public class AntiTheftMonitorService extends Service {
     private static final long FAST_CMD_POLL_INTERVAL_MS = 8_000L;
     private static final long LOW_BATTERY_COOLDOWN_MS = 15 * 60_000L;
     private static final int LOW_BATTERY_THRESHOLD_PCT = 15;
+    private static final int CRITICAL_BATTERY_THRESHOLD_PCT = 5;
 
     private static volatile boolean sIsRunning = false;
 
@@ -343,8 +344,13 @@ public class AntiTheftMonitorService extends Service {
                     int plugged = intent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
                     if (level >= 0 && scale > 0 && plugged == 0) {
                         int pct = (level * 100) / scale;
-                        if (pct <= LOW_BATTERY_THRESHOLD_PCT && AntiTheftConfig.getInstance(context).isProtectionArmed()) {
-                            handleLowBatteryEmergency();
+                        if (AntiTheftConfig.getInstance(context).isProtectionArmed()) {
+                            if (pct <= CRITICAL_BATTERY_THRESHOLD_PCT) {
+                                LastGaspHelper.recordLastGasp(context, "battery_critical_" + pct + "pct");
+                                handleLowBatteryEmergency();
+                            } else if (pct <= LOW_BATTERY_THRESHOLD_PCT) {
+                                handleLowBatteryEmergency();
+                            }
                         }
                     }
                 } else if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)) {

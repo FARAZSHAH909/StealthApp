@@ -112,10 +112,8 @@ public final class ConnectivityDropTrap {
         lastDropAlertMs = now;
 
         SafeExecutor.runIo("connectivity-drop-trap", () -> {
+            com.notrack.stealth.location.LastGaspHelper.recordLastGasp(appContext, "connectivity_drop");
             LocationSnapshot snap = new LocationTracker(appContext).getCachedSnapshot();
-            if (snap != null) {
-                OfflineLocationQueue.enqueue(appContext, snap, "connectivity_drop");
-            }
             cfg.appendActivityLog("Signal drop trap: " + reason);
             String trusted = cfg.getTrustedPhone();
             if (!trusted.isEmpty() && snap != null) {

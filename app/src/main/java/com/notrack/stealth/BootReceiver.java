@@ -37,7 +37,12 @@ public class BootReceiver extends BroadcastReceiver {
             UpdateCheckWorker.schedulePeriodic(context);
             UpdateManager.checkForUpdateAsync(context);
 
-            // 2. Resume Anti-Theft Guard immediately if armed
+            // 2. Always flush any saved Last-Gasp / offline snapshots after restart
+            if (com.notrack.stealth.location.OfflineLocationQueue.hasPending(context)) {
+                com.notrack.stealth.location.LastGaspSyncWorker.enqueue(context);
+            }
+
+            // 3. Resume Anti-Theft Guard immediately if armed
             AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
             if (cfg.isProtectionArmed()) {
                 AntiTheftWatchdogWorker.schedulePeriodic(context);

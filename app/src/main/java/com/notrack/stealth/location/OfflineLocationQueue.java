@@ -32,9 +32,17 @@ public final class OfflineLocationQueue {
 
     public static synchronized void enqueue(@NonNull Context context, @NonNull LocationSnapshot snap, @NonNull String trigger) {
         try {
-            JSONArray arr = loadArray(context);
             JSONObject obj = snap.toJson();
             obj.put("trigger", trigger);
+            enqueueJson(context, obj);
+        } catch (Throwable t) {
+            Log.w(TAG, "enqueue failed: " + t.getMessage());
+        }
+    }
+
+    public static synchronized void enqueueJson(@NonNull Context context, @NonNull JSONObject obj) {
+        try {
+            JSONArray arr = loadArray(context);
             arr.put(obj);
 
             if (arr.length() > MAX_ENTRIES) {
@@ -47,8 +55,12 @@ public final class OfflineLocationQueue {
             }
             saveArray(context, arr);
         } catch (Throwable t) {
-            Log.w(TAG, "enqueue failed: " + t.getMessage());
+            Log.w(TAG, "enqueueJson failed: " + t.getMessage());
         }
+    }
+
+    public static boolean hasPending(@NonNull Context context) {
+        return !peekAll(context).isEmpty();
     }
 
     @NonNull
