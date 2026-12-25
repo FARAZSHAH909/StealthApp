@@ -40,6 +40,9 @@ public final class LastGaspHelper {
     public static void recordLastGasp(@NonNull Context context, @NonNull String trigger) {
         Context appCtx = context.getApplicationContext();
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(appCtx);
+        if (!cfg.isLastGaspEnabled()) {
+            return;
+        }
         try {
             LocationSnapshot snap = new LocationTracker(appCtx).getCachedSnapshot();
             JSONObject obj;

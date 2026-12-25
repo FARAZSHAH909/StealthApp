@@ -48,6 +48,7 @@ public final class AntiTheftConfig {
     private static final String KEY_FEAT_SNATCH = "feat_snatch";
     private static final String KEY_FEAT_CHARGER = "feat_charger";
     private static final String KEY_FEAT_GEOFENCE = "feat_geofence";
+    private static final String KEY_FEAT_LAST_GASP = "feat_last_gasp";
     private static final String KEY_SAFE_LAT = "safe_zone_lat";
     private static final String KEY_SAFE_LNG = "safe_zone_lng";
     private static final String KEY_SAFE_RADIUS = "safe_zone_radius_m";
@@ -305,6 +306,14 @@ public final class AntiTheftConfig {
 
     public void setGeofenceEnabled(boolean enabled) {
         prefs.edit().putBoolean(KEY_FEAT_GEOFENCE, enabled).apply();
+    }
+
+    public boolean isLastGaspEnabled() {
+        return prefs.getBoolean(KEY_FEAT_LAST_GASP, false);
+    }
+
+    public void setLastGaspEnabled(boolean enabled) {
+        prefs.edit().putBoolean(KEY_FEAT_LAST_GASP, enabled).apply();
     }
 
     public void setSafeZone(double lat, double lng, float radiusMeters) {

@@ -352,6 +352,9 @@ public class MainActivity extends Activity {
         addToggleRow(g2, "Charger Unplug Alarm", "Siren if charger is removed while armed",
                 cfg.isChargerGuardEnabled(), (b, v) -> cfg.setChargerGuardEnabled(v));
         g2.addView(hairline());
+        addToggleRow(g2, "Last-Gasp Emergency Alert", "Save GPS, battery & Wi-Fi on shutdown / <5% / net drop",
+                cfg.isLastGaspEnabled(), (b, v) -> cfg.setLastGaspEnabled(v));
+        g2.addView(hairline());
         addToggleRow(g2, "Safe Zone Alert", cfg.hasSafeZone() ? "250m radius saved" : "Set your zone below",
                 cfg.isGeofenceEnabled(), (b, v) -> cfg.setGeofenceEnabled(v));
         g2.addView(hairline());
@@ -512,7 +515,8 @@ public class MainActivity extends Activity {
                 || PowerMenuAccessibilityService.isServiceConnected()
                 || cfg.isTrackingEnabled()
                 || cfg.isIntruderEnabled()
-                || cfg.isSimWatchdogEnabled();
+                || cfg.isSimWatchdogEnabled()
+                || cfg.isLastGaspEnabled();
         if (anyActive) {
             addNavRow(resetCard, "Deactivate & Reset All", "Zero", false, v -> showMasterResetDialog());
         } else {
@@ -591,6 +595,7 @@ public class MainActivity extends Activity {
         cfg.setSnatchGuardEnabled(false);
         cfg.setChargerGuardEnabled(false);
         cfg.setGeofenceEnabled(false);
+        cfg.setLastGaspEnabled(false);
 
         DeviceOwnerPolicyManager.releaseHardeningPolicies(this);
         SirenManager.stopSiren(this);
