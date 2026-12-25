@@ -593,7 +593,7 @@ public class UpdateManager {
             String buttonLabel = alreadyDownloaded ? "Install" : "Update";
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_stat_shield)
                     .setLargeIcon(getAppIconBitmap(context))
                     .setContentTitle(title)
                     .setContentText(text)
@@ -738,7 +738,7 @@ public class UpdateManager {
             String buttonLabel = alreadyDownloaded ? "Install" : "Update";
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_stat_shield)
                     .setLargeIcon(getAppIconBitmap(context))
                     .setContentTitle(title)
                     .setContentText(text)

@@ -410,7 +410,7 @@ public class AntiTheftMonitorService extends Service {
                 : "Protection standing by";
 
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_shield)
                 .setLargeIcon(com.notrack.stealth.update.UpdateManager.getAppIconBitmap(this))
                 .setContentTitle("Always Armed & Protected")
                 .setContentText(bodyText)

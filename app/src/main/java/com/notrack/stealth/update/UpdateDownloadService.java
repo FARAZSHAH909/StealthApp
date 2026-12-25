@@ -156,7 +156,7 @@ public class UpdateDownloadService extends Service {
 
     private void startForegroundWithInitialNotification(String versionName) {
         mProgressBuilder = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_shield)
                 .setContentTitle("Downloading Update v" + versionName)
                 .setContentText("Connecting to high-speed cloud...")
                 .setProgress(100, 0, true)
@@ -418,7 +418,7 @@ public class UpdateDownloadService extends Service {
 
         // 3. Post Clean High-Priority "Ready to Install" Notification in System Tray
         NotificationCompat.Builder completeBuilder = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_shield)
                 .setLargeIcon(UpdateManager.getAppIconBitmap(this))
                 .setContentTitle("Update Ready (v" + versionName + ")")
                 .setContentText("Download complete. Tap to install update.")
@@ -450,7 +450,7 @@ public class UpdateDownloadService extends Service {
         stopForeground(true);
 
         NotificationCompat.Builder failedBuilder = new NotificationCompat.Builder(this, CHANNEL_ID)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_shield)
                 .setContentTitle("Update Download Paused")
                 .setContentText("Network interruption: " + errorMsg + ". Tap to resume.")
                 .setPriority(NotificationCompat.PRIORITY_DEFAULT)

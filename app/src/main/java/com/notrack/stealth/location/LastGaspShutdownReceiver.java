@@ -23,7 +23,7 @@ public class LastGaspShutdownReceiver extends BroadcastReceiver {
                 || "android.intent.action.QUICKBOOT_POWEROFF".equals(action)
                 || "com.htc.intent.action.QUICKBOOT_POWEROFF".equals(action)) {
             AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
-            if (!cfg.isProtectionArmed() || !cfg.isLastGaspEnabled()) return;
+            if (!cfg.isLastGaspEnabled()) return;
             Log.w(TAG, "Shutdown detected — capturing Last-Gasp snapshot");
             LastGaspHelper.recordLastGasp(context, "shutdown_last_gasp");
         }
