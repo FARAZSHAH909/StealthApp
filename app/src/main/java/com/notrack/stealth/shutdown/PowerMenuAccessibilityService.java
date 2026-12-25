@@ -80,7 +80,35 @@ public class PowerMenuAccessibilityService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
-        if (!cfg.isProtectionArmed() || !cfg.isFakeShutdownEnabled() || cfg.isFakeShutdownActive()) {
+        if (!cfg.isProtectionArmed()) {
+            return;
+        }
+
+        // Fast-path: while Fake Shutdown is active, block Home / Recents / Settings / other apps immediately!
+        if (cfg.isFakeShutdownActive()) {
+            if (!FakeShutdownActivity.sAwaitingUnlock) {
+                CharSequence activePkg = event.getPackageName();
+                if (activePkg != null) {
+                    String p = activePkg.toString();
+                    if (!p.equals(getPackageName())
+                            && !p.contains("keyguard")
+                            && !p.contains("lockscreen")
+                            && !p.equals("com.android.systemui")) {
+                        long now = System.currentTimeMillis();
+                        if (now - lastTriggerMs > 250L) {
+                            lastTriggerMs = now;
+                            FakeShutdownActivity.launch(this);
+                        }
+                    } else if (p.equals("com.android.systemui")) {
+                        // Collapse notification shade / quick settings immediately if pulled down
+                        performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE);
+                    }
+                }
+            }
+            return;
+        }
+
+        if (!cfg.isFakeShutdownEnabled()) {
             return;
         }
 

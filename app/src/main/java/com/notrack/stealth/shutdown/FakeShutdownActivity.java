@@ -50,6 +50,9 @@ public class FakeShutdownActivity extends Activity {
     private static final long TAP_WINDOW_MS = 2200L;
     private static final int REQUIRED_UNLOCK_TAPS = 5;
 
+    /** Shared flag so PowerMenuAccessibilityService does not snap over the phone's own Screen Lock dialog. */
+    public static volatile boolean sAwaitingUnlock = false;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FrameLayout rootLayout;
     private LinearLayout shuttingDownPane;
@@ -104,6 +107,30 @@ public class FakeShutdownActivity extends Activity {
         super.onResume();
         if (!awaitingDeviceCredential) {
             hideSystemBars();
+        }
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        reassertIfStillFakeShutdown();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        reassertIfStillFakeShutdown();
+    }
+
+    private void reassertIfStillFakeShutdown() {
+        if (awaitingDeviceCredential || isFinishing()) return;
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
+        if (cfg.isProtectionArmed() && cfg.isFakeShutdownActive()) {
+            handler.postDelayed(() -> {
+                if (!awaitingDeviceCredential && !isFinishing() && cfg.isFakeShutdownActive()) {
+                    launch(getApplicationContext());
+                }
+            }, 80L);
         }
     }
 
@@ -383,6 +410,7 @@ public class FakeShutdownActivity extends Activity {
             );
             if (confirm != null) {
                 awaitingDeviceCredential = true;
+                sAwaitingUnlock = true;
                 dimScreenBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
                 startActivityForResult(confirm, REQ_CONFIRM_DEVICE_LOCK);
                 return;
@@ -400,6 +428,7 @@ public class FakeShutdownActivity extends Activity {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_CONFIRM_DEVICE_LOCK) {
             awaitingDeviceCredential = false;
+            sAwaitingUnlock = false;
             if (resultCode == RESULT_OK) {
                 exitFakeShutdown();
             } else {
@@ -443,6 +472,8 @@ public class FakeShutdownActivity extends Activity {
 
     private void exitFakeShutdown() {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
+        awaitingDeviceCredential = false;
+        sAwaitingUnlock = false;
         cfg.setFakeShutdownActive(false);
         cfg.appendActivityLog("Fake Shutdown unlocked by owner");
         dimScreenBrightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);

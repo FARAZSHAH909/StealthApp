@@ -96,22 +96,16 @@ public final class FirebaseTelemetryClient {
                     sentCount++;
                     sendJson(cfg, "PUT", devicePath + "/location.json", item.toString());
                     if (item.optBoolean("last_gasp", false)) {
+                        // Store full forensic Last-Gasp payload in its own dedicated RTDB node
+                        sendJson(cfg, "PUT", devicePath + "/last_gasp/" + ts + ".json", item.toString());
+                        // Also dispatch full report to owner's configured email (Apps Script relay)
                         String trig = item.optString("trigger", "last_gasp");
-                        String wifiSummary = item.has("nearby_wifi") ? item.optString("nearby_wifi", "[]") : "[]";
-                        JSONObject alertObj = new JSONObject();
-                        alertObj.put("type", "LAST_GASP_" + trig.toUpperCase(java.util.Locale.US));
-                        alertObj.put("details", "Last-Gasp (" + trig + ") • Bat "
-                                + item.optInt("battery_pct", -1) + "% • Wi-Fi: " + wifiSummary);
-                        alertObj.put("timestamp", ts);
-                        alertObj.put("battery_pct", item.optInt("battery_pct", -1));
-                        double lat = item.optDouble("lat", 0.0);
-                        double lng = item.optDouble("lng", 0.0);
-                        if (lat != 0.0 || lng != 0.0) {
-                            alertObj.put("lat", lat);
-                            alertObj.put("lng", lng);
-                            alertObj.put("maps_url", "https://maps.google.com/?q=" + lat + "," + lng);
-                        }
-                        sendJson(cfg, "PUT", devicePath + "/alerts/" + ts + ".json", alertObj.toString());
+                        com.notrack.stealth.intruder.EmailAlertSender.sendTextAlertOrQueue(
+                                context,
+                                "[Last-Gasp Alert] " + trig.toUpperCase(java.util.Locale.US)
+                                        + " • Bat " + item.optInt("battery_pct", -1) + "%",
+                                com.notrack.stealth.location.LastGaspHelper.formatReadableReport(item)
+                        );
                     }
                 } else {
                     break;
