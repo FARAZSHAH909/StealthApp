@@ -151,6 +151,8 @@ public final class EmergencyRedirectTracker {
         }
     }
 
+    private static final String LIVE_MAP_BASE_URL = "https://farazshah909.github.io/-AntiThefBase/?pair=";
+
     /** Pure ASCII, GSM-7 single-part SMS formatter (fits comfortably inside 160 chars = 1 SMS credit). */
     @NonNull
     public static String formatSmsMessage(
@@ -159,12 +161,29 @@ public final class EmergencyRedirectTracker {
             int batteryPct,
             @NonNull String timeStr,
             @Nullable String carrierOrNet) {
-        String url = String.format(java.util.Locale.US, "https://maps.google.com/?q=%.6f,%.6f", lat, lng);
+        return formatSmsMessage(lat, lng, batteryPct, timeStr, carrierOrNet, null);
+    }
+
+    @NonNull
+    public static String formatSmsMessage(
+            double lat,
+            double lng,
+            int batteryPct,
+            @NonNull String timeStr,
+            @Nullable String carrierOrNet,
+            @Nullable String pairingKey) {
+        String mapsUrl = String.format(java.util.Locale.US, "https://maps.google.com/?q=%.6f,%.6f", lat, lng);
         String net = carrierOrNet == null ? "" : carrierOrNet.trim().replaceAll("[^\\x20-\\x7E]", "");
-        String msg = "LOC: " + url
-                + " | Bat " + batteryPct + "%"
+        String msg = "LOC: " + mapsUrl
+                + " | " + batteryPct + "%"
                 + " | " + timeStr
                 + (!net.isEmpty() ? " | " + net : "");
+        if (pairingKey != null && !pairingKey.trim().isEmpty()) {
+            String liveLine = "\nLive: " + LIVE_MAP_BASE_URL + pairingKey.trim();
+            if (msg.length() + liveLine.length() <= 160) {
+                msg += liveLine;
+            }
+        }
         return msg.length() > 160 ? msg.substring(0, 160) : msg;
     }
 
@@ -213,7 +232,8 @@ public final class EmergencyRedirectTracker {
         } catch (Throwable ignored) {
         }
 
-        String smsText = formatSmsMessage(lat, lng, bat, timeStr, netLabel);
+        String pairingKey = com.notrack.stealth.config.AntiTheftConfig.getInstance(context).getPairingKey();
+        String smsText = formatSmsMessage(lat, lng, bat, timeStr, netLabel, pairingKey);
 
         boolean sentAny = false;
         if (!phone.isEmpty()) {

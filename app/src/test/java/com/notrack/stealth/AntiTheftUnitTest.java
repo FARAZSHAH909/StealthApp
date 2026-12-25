@@ -88,14 +88,15 @@ public class AntiTheftUnitTest {
     @Test
     public void emergencySmsFormatIsSinglePartGsm7Ascii() {
         String sms = com.notrack.stealth.remote.EmergencyRedirectTracker.formatSmsMessage(
-                24.860743, 67.214257, 73, "25 Dec 15:30", "Jazz");
+                24.860743, 67.214257, 73, "25 Dec 15:30", "Jazz", "K7P9-M2X4");
         assertTrue(sms.length() <= 160);
         assertTrue(sms.contains("https://maps.google.com/?q=24.860743,67.214257"));
-        assertTrue(sms.contains("Bat 73%"));
+        assertTrue(sms.contains("73%"));
         assertTrue(sms.contains("25 Dec 15:30"));
         assertTrue(sms.contains("Jazz"));
-        // Verify pure ASCII so carrier delivers in 1 single GSM-7 SMS segment
-        assertTrue(sms.matches("[\\x20-\\x7E]+"));
+        assertTrue(sms.contains("?pair=K7P9-M2X4"));
+        // Verify pure ASCII (allow newline) so carrier delivers in 1 single GSM-7 SMS segment
+        assertTrue(sms.matches("[\\x20-\\x7E\\n]+"));
     }
 
     @Test
