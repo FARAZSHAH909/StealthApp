@@ -484,9 +484,31 @@ public class MainActivity extends Activity {
     private void buildLogTab(LinearLayout page) {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
 
-        addSectionLabel(page, "DEVICE");
+        addSectionLabel(page, "DEVICE & WEB PAIRING");
         LinearLayout dev = groupCard();
-        addInfoRow(dev, "Device ID", cfg.getDeviceId());
+        addNavRow(dev, "Device ID", cfg.getDeviceId(), true, v -> {
+            copyToClipboard("Device ID", cfg.getDeviceId());
+            Toast.makeText(this, "Device ID copied", Toast.LENGTH_SHORT).show();
+        });
+        dev.addView(hairline());
+        addNavRow(dev, "Secret Pairing Key", cfg.getPairingKey(), true, v -> {
+            copyToClipboard("Pairing Key", cfg.getPairingKey());
+            Toast.makeText(this, "Pairing Key copied", Toast.LENGTH_SHORT).show();
+        });
+        dev.addView(hairline());
+        addNavRow(dev, "Copy Both (For Web Login)", "Copy", true, v -> {
+            copyToClipboard("Anti-Theft Pair",
+                    "Device ID: " + cfg.getDeviceId() + "\nPairing Key: " + cfg.getPairingKey());
+            Toast.makeText(this, "Copied Device ID + Pairing Key", Toast.LENGTH_SHORT).show();
+        });
+        dev.addView(hairline());
+        addNavRow(dev, "Reset Pairing Key", "Rotate", false, v -> {
+            String nextKey = cfg.regeneratePairingKey();
+            com.notrack.stealth.core.SafeExecutor.runIo("push-new-key-hash", () ->
+                    com.notrack.stealth.remote.FirebaseTelemetryClient.pushHeartbeat(this));
+            Toast.makeText(this, "New key generated: " + nextKey, Toast.LENGTH_LONG).show();
+            renderTab(TAB_LOG);
+        });
         dev.addView(hairline());
         addInfoRow(dev, "Last Location", cfg.hasLastLocation()
                 ? String.format("%.5f, %.5f", cfg.getLastLat(), cfg.getLastLng())
@@ -959,6 +981,16 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_CORE_PERMISSIONS) SimMonitorManager.captureBaseline(this);
         renderTab(currentTab);
+    }
+
+    private void copyToClipboard(String label, String text) {
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(android.content.ClipData.newPlainText(label, text));
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private String getShortVersion() {

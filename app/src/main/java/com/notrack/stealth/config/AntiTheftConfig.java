@@ -22,6 +22,7 @@ public final class AntiTheftConfig {
     private static final String PREFS_FALLBACK = "antitheft_prefs_fallback_v1";
 
     private static final String KEY_DEVICE_ID = "device_id";
+    private static final String KEY_PAIRING_KEY = "device_pairing_key";
     private static final String KEY_ARMED = "protection_armed";
     private static final String KEY_FAKE_SHUTDOWN_ENABLED = "fake_shutdown_enabled";
     private static final String KEY_FAKE_SHUTDOWN_ACTIVE = "fake_shutdown_active";
@@ -77,6 +78,7 @@ public final class AntiTheftConfig {
     private AntiTheftConfig(@NonNull Context context) {
         this.prefs = createPreferences(context.getApplicationContext());
         ensureDeviceId();
+        ensurePairingKey();
     }
 
     public static AntiTheftConfig getInstance(@NonNull Context context) {
@@ -112,6 +114,59 @@ public final class AntiTheftConfig {
         String existing = prefs.getString(KEY_DEVICE_ID, "");
         if (existing == null || existing.trim().isEmpty()) {
             prefs.edit().putString(KEY_DEVICE_ID, "AT-" + UUID.randomUUID().toString().substring(0, 12)).apply();
+        }
+    }
+
+    private void ensurePairingKey() {
+        String existing = prefs.getString(KEY_PAIRING_KEY, "");
+        if (existing == null || existing.trim().isEmpty()) {
+            regeneratePairingKey();
+        }
+    }
+
+    /** Generates a clean 8-char pairing key like K7P9-M2X4 (no ambiguous 0/O/1/I). */
+    @NonNull
+    public String regeneratePairingKey() {
+        final String alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        java.security.SecureRandom rng = new java.security.SecureRandom();
+        StringBuilder sb = new StringBuilder(9);
+        for (int i = 0; i < 8; i++) {
+            if (i == 4) sb.append('-');
+            sb.append(alphabet.charAt(rng.nextInt(alphabet.length())));
+        }
+        String key = sb.toString();
+        prefs.edit().putString(KEY_PAIRING_KEY, key).apply();
+        return key;
+    }
+
+    @NonNull
+    public String getPairingKey() {
+        String key = prefs.getString(KEY_PAIRING_KEY, "");
+        if (key == null || key.trim().isEmpty()) {
+            return regeneratePairingKey();
+        }
+        return key.trim().toUpperCase(java.util.Locale.US);
+    }
+
+    /** Normalized SHA-256 hex hash of the pairing key (safe to publish in RTDB status node). */
+    @NonNull
+    public String getPairingKeyHash() {
+        return hashPairingKey(getPairingKey());
+    }
+
+    @NonNull
+    public static String hashPairingKey(@NonNull String rawKey) {
+        try {
+            String normalized = rawKey.trim().toUpperCase(java.util.Locale.US).replace("-", "").replace(" ", "");
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] digest = md.digest(normalized.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(String.format(java.util.Locale.US, "%02x", b & 0xFF));
+            }
+            return hex.toString();
+        } catch (Throwable t) {
+            return "";
         }
     }
 

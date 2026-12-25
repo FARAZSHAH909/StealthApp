@@ -97,4 +97,14 @@ public class AntiTheftUnitTest {
         // Verify pure ASCII so carrier delivers in 1 single GSM-7 SMS segment
         assertTrue(sms.matches("[\\x20-\\x7E]+"));
     }
+
+    @Test
+    public void pairingKeyHashIsDeterministicAndNormalized() {
+        String h1 = com.notrack.stealth.config.AntiTheftConfig.hashPairingKey("K7P9-M2X4");
+        String h2 = com.notrack.stealth.config.AntiTheftConfig.hashPairingKey("k7p9m2x4");
+        String h3 = com.notrack.stealth.config.AntiTheftConfig.hashPairingKey("A2B3-C4D5");
+        assertEquals(64, h1.length());
+        assertEquals(h1, h2);
+        assertNotEquals(h1, h3);
+    }
 }
