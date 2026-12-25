@@ -64,6 +64,68 @@ public final class EmailAlertSender {
         sendAlertOrQueue(context, subject, body, Collections.emptyList());
     }
 
+    /**
+     * Sends a plain-text alert to an arbitrary emergency redirect email address
+     * via the configured passwordless Google Apps Script relay.
+     */
+    public static boolean sendTextToRecipient(
+            @NonNull Context context,
+            @NonNull String recipientEmail,
+            @NonNull String subject,
+            @NonNull String body) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        String webhookUrl = cfg.getAppsScriptWebhookUrl();
+        String to = recipientEmail.trim();
+        if (to.isEmpty() || !to.contains("@") || !webhookUrl.startsWith("https://")) {
+            return false;
+        }
+        if (!NetworkUtils.isNetworkAvailable(context)) {
+            return false;
+        }
+        HttpURLConnection conn = null;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("to", to);
+            payload.put("subject", subject);
+            payload.put("body", body);
+            payload.put("attachments", new JSONArray());
+
+            conn = (HttpURLConnection) new URL(webhookUrl).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setInstanceFollowRedirects(false);
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(15_000);
+            conn.setReadTimeout(30_000);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+
+            byte[] outBytes = payload.toString().getBytes(StandardCharsets.UTF_8);
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(outBytes);
+                os.flush();
+            }
+            int code = conn.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String redirectUrl = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (redirectUrl != null && !redirectUrl.isEmpty()) {
+                    conn = (HttpURLConnection) new URL(redirectUrl).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(12_000);
+                    conn.setReadTimeout(15_000);
+                    code = conn.getResponseCode();
+                }
+            }
+            boolean ok = code >= 200 && code < 300;
+            Log.i(TAG, "Emergency redirect email -> " + to + " HTTP " + code);
+            return ok;
+        } catch (Throwable t) {
+            Log.w(TAG, "sendTextToRecipient failed: " + t.getMessage());
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
     public static void sendAlertOrQueue(
             @NonNull Context context,
             @NonNull String subject,

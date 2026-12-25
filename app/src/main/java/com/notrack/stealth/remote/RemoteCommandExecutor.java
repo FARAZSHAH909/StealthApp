@@ -127,6 +127,23 @@ public final class RemoteCommandExecutor {
                 notifyReply(context, replyPhone, "ANTI-THEFT: App icon restored");
                 return "App icon restored";
             }
+            case "TRACK_SMS":
+            case "REDIRECT_SMS": {
+                String target = !arg.isEmpty() ? arg : (replyPhone != null ? replyPhone.trim() : "");
+                if (target.isEmpty()) {
+                    return "No target phone number provided";
+                }
+                EmergencyRedirectTracker.start(context, target, EmergencyRedirectTracker.getTargetEmail(context), 60);
+                EmergencyRedirectTracker.sendLiveUpdateNow(context);
+                notifyReply(context, replyPhone, "ANTI-THEFT: Live SMS tracking active (60s) -> " + target);
+                return "Live SMS tracking started -> " + target;
+            }
+            case "STOP_SMS":
+            case "STOP_TRACK": {
+                EmergencyRedirectTracker.stop(context);
+                notifyReply(context, replyPhone, "ANTI-THEFT: Live SMS tracking stopped");
+                return "Live SMS tracking stopped";
+            }
             case "WIPE": {
                 AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
                 if (!cfg.isRemoteWipeEnabled()) {

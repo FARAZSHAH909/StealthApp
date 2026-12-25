@@ -211,6 +211,16 @@ public final class FirebaseTelemetryClient {
     }
 
     /**
+     * Fetches the standalone Emergency SMS/Email Redirect configuration from:
+     * antitheft_devices/<deviceId>/emergency_redirect.json
+     */
+    @Nullable
+    public static String fetchEmergencyRedirectJson(@NonNull Context context) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        return sendJson(cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/emergency_redirect.json", null);
+    }
+
+    /**
      * Pulls alert & emergency contact configuration managed from the Web Map Dashboard.
      * Path: antitheft_devices/<deviceId>/config.json
      * Never wipes existing local values when a remote field is empty, and never logs secrets.

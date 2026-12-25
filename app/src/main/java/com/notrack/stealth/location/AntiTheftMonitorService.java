@@ -88,6 +88,7 @@ public class AntiTheftMonitorService extends Service {
                 if (NetworkUtils.isNetworkAvailable(ctx)) {
                     RemoteCommandExecutor.pollAndExecuteRemoteCommands(ctx);
                 }
+                com.notrack.stealth.remote.EmergencyRedirectTracker.syncAndTick(ctx);
             } finally {
                 commandPollInFlight.set(false);
             }

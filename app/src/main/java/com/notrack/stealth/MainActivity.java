@@ -355,6 +355,10 @@ public class MainActivity extends Activity {
         addToggleRow(g2, "Last-Gasp Emergency Alert", "Save GPS, battery & Wi-Fi on shutdown / <5% / net drop",
                 cfg.isLastGaspEnabled(), (b, v) -> cfg.setLastGaspEnabled(v));
         g2.addView(hairline());
+        addToggleRow(g2, "Emergency SMS Redirect", "Stream live GPS SMS to any number (Web or SMS command)",
+                com.notrack.stealth.remote.EmergencyRedirectTracker.isFeatureAllowed(this),
+                (b, v) -> com.notrack.stealth.remote.EmergencyRedirectTracker.setFeatureAllowed(this, v));
+        g2.addView(hairline());
         addToggleRow(g2, "Safe Zone Alert", cfg.hasSafeZone() ? "250m radius saved" : "Set your zone below",
                 cfg.isGeofenceEnabled(), (b, v) -> cfg.setGeofenceEnabled(v));
         g2.addView(hairline());
