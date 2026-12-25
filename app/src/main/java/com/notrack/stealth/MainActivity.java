@@ -160,7 +160,7 @@ public class MainActivity extends Activity {
         }
         renderTab(TAB_HOME);
         DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
-        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, true);
         UpdateManager.checkForUpdateAsync(this);
     }
 
@@ -169,7 +169,7 @@ public class MainActivity extends Activity {
         super.onResume();
         UpdateManager.setActivityInForeground(true);
         DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
-        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, true);
         lastUiHealthSig = com.notrack.stealth.core.PermissionHealthHelper.check(this).missingLabels().toString();
         liveHealthHandler.removeCallbacks(liveHealthTick);
         liveHealthHandler.postDelayed(liveHealthTick, 1500L);
@@ -1280,7 +1280,7 @@ public class MainActivity extends Activity {
                 return;
             }
         }
-        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, true);
         renderTab(currentTab);
     }
 

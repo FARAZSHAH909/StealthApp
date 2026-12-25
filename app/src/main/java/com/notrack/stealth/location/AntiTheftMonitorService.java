@@ -48,7 +48,7 @@ public class AntiTheftMonitorService extends Service {
 
     private static final String TAG = "AntiTheftMonitorService";
     private static final String CHANNEL_ID = "antitheft_guard_channel_v1";
-    public static final String ALERT_CHANNEL_ID = "antitheft_health_alerts_v2";
+    public static final String ALERT_CHANNEL_ID = "antitheft_health_alerts_v3";
     public static final int HEALTH_ALERT_NOTIFICATION_ID = 7099;
     private static final int NOTIFICATION_ID = 7001;
 
@@ -370,6 +370,10 @@ public class AntiTheftMonitorService extends Service {
     }
 
     public static void checkAndNotifyPermissionHealth(@NonNull Context ctx) {
+        checkAndNotifyPermissionHealth(ctx, false);
+    }
+
+    public static void checkAndNotifyPermissionHealth(@NonNull Context ctx, boolean forceRefresh) {
         Context app = ctx.getApplicationContext();
         NotificationManager nm = (NotificationManager) app.getSystemService(Context.NOTIFICATION_SERVICE);
         if (nm == null) return;
@@ -392,13 +396,17 @@ public class AntiTheftMonitorService extends Service {
 
         java.util.List<String> missingItems = h.missingLabels();
         String missing = android.text.TextUtils.join(", ", missingItems);
-        // Re-post immediately if missing list changed OR notification was dismissed / after reset
-        if (missing.equals(lastMissingSignature) && isHealthNotificationActive(nm)) {
+        boolean wasNotifOff = "NOTIF_OFF".equals(lastMissingSignature);
+        // Re-post immediately when forced, recovering from NOTIF_OFF, missing list changed, or dismissed
+        if (!forceRefresh && !wasNotifOff && missing.equals(lastMissingSignature) && isHealthNotificationActive(nm)) {
             return;
         }
         lastMissingSignature = missing;
 
         try {
+            if (forceRefresh || wasNotifOff) {
+                nm.cancel(HEALTH_ALERT_NOTIFICATION_ID);
+            }
             Intent openIntent = new Intent(app, MainActivity.class);
             openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -416,11 +424,14 @@ public class AntiTheftMonitorService extends Service {
                     .setContentTitle("Security Alert: Permissions Required")
                     .setContentText(summaryLine)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(detailLine))
+                    .setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_VIBRATE)
                     .setPriority(NotificationCompat.PRIORITY_MAX)
-                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setOngoing(true)
                     .setOnlyAlertOnce(false)
+                    .setWhen(System.currentTimeMillis())
+                    .setShowWhen(true)
                     .setContentIntent(pi)
                     .build();
             nm.notify(HEALTH_ALERT_NOTIFICATION_ID, warn);
@@ -482,8 +493,11 @@ public class AntiTheftMonitorService extends Service {
                         }
                     }
                 } else if (android.location.LocationManager.PROVIDERS_CHANGED_ACTION.equals(action)
-                        || android.location.LocationManager.MODE_CHANGED_ACTION.equals(action)) {
-                    checkAndNotifyPermissionHealth(context);
+                        || android.location.LocationManager.MODE_CHANGED_ACTION.equals(action)
+                        || (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
+                                && (NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED.equals(action)
+                                        || NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED.equals(action)))) {
+                    checkAndNotifyPermissionHealth(context, true);
                 } else if (Intent.ACTION_SCREEN_ON.equals(action) || Intent.ACTION_USER_PRESENT.equals(action)) {
                     // Ensures Fake Shutdown stays over lockscreen if active
                     AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
@@ -499,6 +513,10 @@ public class AntiTheftMonitorService extends Service {
         filter.addAction(Intent.ACTION_USER_PRESENT);
         filter.addAction(android.location.LocationManager.PROVIDERS_CHANGED_ACTION);
         filter.addAction(android.location.LocationManager.MODE_CHANGED_ACTION);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            filter.addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED);
+            filter.addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED);
+        }
         registerReceiver(dynamicReceiver, filter);
         receiversRegistered = true;
     }
