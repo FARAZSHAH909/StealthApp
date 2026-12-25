@@ -42,15 +42,17 @@ public class BootReceiver extends BroadcastReceiver {
                 com.notrack.stealth.location.LastGaspSyncWorker.enqueue(context);
             }
 
-            // 3. Resume Anti-Theft Guard immediately if armed
+            // 3. Resume Anti-Theft Guard if armed, or lightweight remote command stream otherwise
             AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+            AntiTheftWatchdogWorker.schedulePeriodic(context);
             if (cfg.isProtectionArmed()) {
-                AntiTheftWatchdogWorker.schedulePeriodic(context);
                 AntiTheftMonitorService.startProtection(context);
                 AntiTheftMonitorService.dispatchSimAlert(context);
                 if (cfg.isFakeShutdownActive()) {
                     FakeShutdownActivity.launch(context);
                 }
+            } else {
+                AntiTheftMonitorService.startRemoteListener(context);
             }
         }
     }

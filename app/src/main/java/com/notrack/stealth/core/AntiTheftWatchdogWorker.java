@@ -38,16 +38,19 @@ public class AntiTheftWatchdogWorker extends Worker {
     public Result doWork() {
         Context ctx = getApplicationContext();
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(ctx);
-        if (!cfg.isProtectionArmed()) {
-            return Result.success();
-        }
-
         try {
             if (!AntiTheftMonitorService.isRunning()) {
-                Log.w(TAG, "Watchdog detected AntiTheftMonitorService stopped — restarting");
-                AntiTheftMonitorService.startProtection(ctx);
+                if (cfg.isProtectionArmed()) {
+                    Log.w(TAG, "Watchdog detected AntiTheftMonitorService stopped — restarting armed mode");
+                    AntiTheftMonitorService.startProtection(ctx);
+                } else {
+                    Log.w(TAG, "Watchdog keeping remote command stream alive in standby");
+                    AntiTheftMonitorService.startRemoteListener(ctx);
+                }
             }
-            SimMonitorManager.checkAndAlertIfChanged(ctx);
+            if (cfg.isProtectionArmed()) {
+                SimMonitorManager.checkAndAlertIfChanged(ctx);
+            }
             if (NetworkUtils.isNetworkAvailable(ctx)) {
                 EmailAlertSender.flushPendingQueue(ctx);
             }

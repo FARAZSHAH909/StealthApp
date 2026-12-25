@@ -122,6 +122,13 @@ public class MainActivity extends Activity {
 
         buildShell();
         UpdateCheckWorker.schedulePeriodic(this);
+        // Keep instant Web Dashboard command stream alive even while Protection is OFF
+        AntiTheftConfig initCfg = AntiTheftConfig.getInstance(this);
+        if (initCfg.isProtectionArmed()) {
+            AntiTheftMonitorService.startProtection(this);
+        } else {
+            AntiTheftMonitorService.startRemoteListener(this);
+        }
         renderTab(TAB_HOME);
         UpdateManager.checkForUpdateAsync(this);
     }
@@ -637,8 +644,9 @@ public class MainActivity extends Activity {
         if (cfg.isProtectionArmed()) {
             cfg.setProtectionArmed(false);
             DeviceOwnerPolicyManager.releaseHardeningPolicies(this);
-            AntiTheftMonitorService.stopProtection(this);
-            cfg.appendActivityLog("Protection turned off");
+            // Switch to lightweight remote-only stream so Web commands & SMS tracker stay live
+            AntiTheftMonitorService.startRemoteListener(this);
+            cfg.appendActivityLog("Protection turned off (remote standby active)");
         } else {
             if (!screenLockOk) {
                 Toast.makeText(this, "Set a Screen Lock first", Toast.LENGTH_SHORT).show();

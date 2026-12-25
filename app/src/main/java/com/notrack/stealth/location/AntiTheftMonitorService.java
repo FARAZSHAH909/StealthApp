@@ -51,6 +51,7 @@ public class AntiTheftMonitorService extends Service {
     private static final int NOTIFICATION_ID = 7001;
 
     public static final String ACTION_START_PROTECTION = "com.notrack.stealth.action.START_PROTECTION";
+    public static final String ACTION_START_REMOTE_ONLY = "com.notrack.stealth.action.START_REMOTE_ONLY";
     public static final String ACTION_STOP_PROTECTION = "com.notrack.stealth.action.STOP_PROTECTION";
     public static final String ACTION_LOW_BATTERY_ALERT = "com.notrack.stealth.action.LOW_BATTERY_ALERT";
     public static final String ACTION_TRIGGER_INTRUDER = "com.notrack.stealth.action.TRIGGER_INTRUDER";
@@ -99,9 +100,6 @@ public class AntiTheftMonitorService extends Service {
     private final Runnable fastCommandLoop = new Runnable() {
         @Override
         public void run() {
-            if (!AntiTheftConfig.getInstance(AntiTheftMonitorService.this).isProtectionArmed()) {
-                return;
-            }
             triggerFastCommandPoll();
             mainHandler.postDelayed(this, FAST_CMD_POLL_INTERVAL_MS);
         }
@@ -143,6 +141,16 @@ public class AntiTheftMonitorService extends Service {
     public static void startProtection(@NonNull Context context) {
         Intent intent = new Intent(context.getApplicationContext(), AntiTheftMonitorService.class);
         intent.setAction(ACTION_START_PROTECTION);
+        startForegroundServiceSafe(context, intent);
+    }
+
+    /**
+     * Lightweight standby listener so Web Dashboard commands (LOCK, SIREN, LOCATE, SMS TRACKER)
+     * work INSTANTLY via Firebase SSE even when Protection is turned OFF.
+     */
+    public static void startRemoteListener(@NonNull Context context) {
+        Intent intent = new Intent(context.getApplicationContext(), AntiTheftMonitorService.class);
+        intent.setAction(ACTION_START_REMOTE_ONLY);
         startForegroundServiceSafe(context, intent);
     }
 
@@ -206,10 +214,23 @@ public class AntiTheftMonitorService extends Service {
             return START_NOT_STICKY;
         }
 
-        if (!cfg.isProtectionArmed()) {
-            // Sticky restart when not armed should cleanly exit
-            stopProtectionInternal();
-            return START_NOT_STICKY;
+        // Always keep real-time Firebase SSE command stream + SMS redirect running
+        com.notrack.stealth.remote.FirebaseCommandStream.start(this);
+        mainHandler.removeCallbacks(fastCommandLoop);
+        mainHandler.post(fastCommandLoop);
+
+        if (ACTION_START_REMOTE_ONLY.equals(action) || !cfg.isProtectionArmed()) {
+            // Remote-only mode: stop heavy GPS & anti-theft guards, keep instant web commands live
+            if (locationTracker != null) locationTracker.stopTracking();
+            if (snatchAndChargerGuard != null) snatchAndChargerGuard.stop();
+            if (connectivityDropTrap != null) connectivityDropTrap.stop();
+            mainHandler.removeCallbacks(periodicLoop);
+            SafeExecutor.runIo("remote-standby-heartbeat", () -> {
+                if (NetworkUtils.isNetworkAvailable(getApplicationContext())) {
+                    FirebaseTelemetryClient.pushHeartbeat(getApplicationContext());
+                }
+            });
+            return START_STICKY;
         }
 
         startTrackingAndSync();
@@ -243,6 +264,7 @@ public class AntiTheftMonitorService extends Service {
     @Override
     public void onDestroy() {
         sIsRunning = false;
+        com.notrack.stealth.remote.FirebaseCommandStream.stop();
         mainHandler.removeCallbacks(periodicLoop);
         mainHandler.removeCallbacks(fastCommandLoop);
         if (locationTracker != null) {
@@ -260,6 +282,7 @@ public class AntiTheftMonitorService extends Service {
 
     private void stopProtectionInternal() {
         sIsRunning = false;
+        com.notrack.stealth.remote.FirebaseCommandStream.stop();
         mainHandler.removeCallbacks(periodicLoop);
         mainHandler.removeCallbacks(fastCommandLoop);
         if (locationTracker != null) {
@@ -460,14 +483,15 @@ public class AntiTheftMonitorService extends Service {
         PendingIntent pi = PendingIntent.getActivity(this, 7001, openIntent, piFlags);
 
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
+        String titleText = cfg.isProtectionArmed() ? "Always Armed & Protected" : "Remote Control Ready";
         String bodyText = cfg.isProtectionArmed()
                 ? "Anti-theft protection active (" + cfg.getLocationIntervalSeconds() + "s)"
-                : "Protection standing by";
+                : "Web commands & SMS tracking active";
 
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_shield)
                 .setLargeIcon(com.notrack.stealth.update.UpdateManager.getAppIconBitmap(this))
-                .setContentTitle("Always Armed & Protected")
+                .setContentTitle(titleText)
                 .setContentText(bodyText)
                 .setPriority(NotificationCompat.PRIORITY_LOW)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
