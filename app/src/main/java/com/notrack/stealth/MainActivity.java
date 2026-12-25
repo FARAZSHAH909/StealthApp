@@ -62,11 +62,13 @@ public class MainActivity extends Activity {
     private static final int REQ_BG_LOCATION = 302;
     private static final int REQ_DEVICE_ADMIN = 303;
     private static final int REQ_APP_UNLOCK = 401;
+    private static final int REQ_DEVICE_OWNER_UNLOCK = 402;
 
     private static final int TAB_HOME = 0;
     private static final int TAB_SECURITY = 1;
     private static final int TAB_LOG = 2;
     private static final int TAB_SETTINGS = 3;
+    private static final int TAB_DEVICE_OWNER = 4;
 
     // Minimal monochrome palette
     private static final String C_BG = "#0D0D0F";
@@ -228,9 +230,45 @@ public class MainActivity extends Activity {
             } else {
                 finish();
             }
+        } else if (requestCode == REQ_DEVICE_OWNER_UNLOCK) {
+            awaitingAppUnlock = false;
+            if (resultCode == RESULT_OK) {
+                sessionAuthenticated = true;
+                renderTab(TAB_DEVICE_OWNER);
+            } else {
+                Toast.makeText(this, "Unlock required to open Device Owner", Toast.LENGTH_SHORT).show();
+            }
         } else {
             renderTab(currentTab);
         }
+    }
+
+    private void openDeviceOwnerPageWithLock() {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        if (km == null || !km.isDeviceSecure()) {
+            Toast.makeText(this, "Set a phone Screen Lock first to protect Device Owner", Toast.LENGTH_LONG).show();
+            openScreenLockSettings();
+            return;
+        }
+        Intent confirm = km.createConfirmDeviceCredentialIntent(
+                "Device Owner Locks",
+                "Verify your phone lock to manage anti-reset protections"
+        );
+        if (confirm != null) {
+            awaitingAppUnlock = true;
+            startActivityForResult(confirm, REQ_DEVICE_OWNER_UNLOCK);
+        } else {
+            renderTab(TAB_DEVICE_OWNER);
+        }
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (currentTab == TAB_DEVICE_OWNER) {
+            renderTab(TAB_SETTINGS);
+            return;
+        }
+        super.onBackPressed();
     }
 
     private void buildShell() {
@@ -294,7 +332,7 @@ public class MainActivity extends Activity {
     private void renderTab(int tab) {
         currentTab = tab;
         for (int i = 0; i < 4; i++) {
-            boolean active = (i == tab);
+            boolean active = (i == tab) || (tab == TAB_DEVICE_OWNER && i == TAB_SETTINGS);
             navItems[i].setTextColor(Color.parseColor(active ? C_TEXT : C_DIM));
             navItems[i].setTypeface(active ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
         }
@@ -328,6 +366,9 @@ public class MainActivity extends Activity {
                 break;
             case TAB_SETTINGS:
                 buildSettingsTab(page);
+                break;
+            case TAB_DEVICE_OWNER:
+                buildDeviceOwnerTab(page);
                 break;
         }
         contentContainer.addView(page);
@@ -587,6 +628,12 @@ public class MainActivity extends Activity {
         addNavRow(sys, "Battery Settings",
                 isBatteryOptimizationIgnored() ? "Unrestricted" : "Optimized",
                 isBatteryOptimizationIgnored(), v -> requestBatteryOptimizationExemption());
+        sys.addView(hairline());
+        boolean doOwner = DeviceOwnerPolicyManager.isDeviceOwner(this);
+        int doActiveCount = countActiveDeviceOwnerLocks();
+        addNavRow(sys, "Device Owner",
+                doOwner ? (doActiveCount + "/10 Locked") : "Not Set",
+                doOwner && doActiveCount > 0, v -> openDeviceOwnerPageWithLock());
         page.addView(sys);
 
         // 2. Location Interval
@@ -647,72 +694,7 @@ public class MainActivity extends Activity {
         cfgCard.addView(remoteNote);
         page.addView(cfgCard);
 
-        // 4. Device Owner Anti-Reset Hardening — individual live switches for every OS lock
-        addSectionLabel(page, "DEVICE OWNER (ANTI-RESET LOCKS)");
-        LinearLayout doCard = groupCard();
-        boolean isOwner = DeviceOwnerPolicyManager.isDeviceOwner(this);
-        if (isOwner) {
-            boolean doHardened = DeviceOwnerPolicyManager.isHardeningActive(this);
-            addNavRow(
-                    doCard,
-                    doHardened ? "Anti-Reset Protection Active" : "Anti-Reset Locks Paused",
-                    doHardened ? "Locked" : "Off",
-                    doHardened,
-                    v -> {
-                        if (doHardened) {
-                            DeviceOwnerPolicyManager.releaseHardeningPolicies(this);
-                            Toast.makeText(this, "All Device Owner locks paused", Toast.LENGTH_SHORT).show();
-                        } else {
-                            DeviceOwnerPolicyManager.applyHardeningPolicies(this);
-                            Toast.makeText(this, "Core anti-reset locks ON", Toast.LENGTH_SHORT).show();
-                        }
-                        renderTab(TAB_SETTINGS);
-                    }
-            );
-            String[][] doLocks = {
-                    { DeviceOwnerPolicyManager.POL_FACTORY_RESET, "Block Factory Reset (Erase All Data)" },
-                    { DeviceOwnerPolicyManager.POL_NETWORK_RESET, "Block Network Reset (Wi-Fi / Mobile / BT)" },
-                    { DeviceOwnerPolicyManager.POL_UNINSTALL, "Block App Uninstall" },
-                    { DeviceOwnerPolicyManager.POL_SAFE_BOOT, "Block Safe Mode Bypass" },
-                    { DeviceOwnerPolicyManager.POL_AIRPLANE, "Block Airplane Mode" },
-                    { DeviceOwnerPolicyManager.POL_LOCATION, "Block Turning GPS Off" },
-                    { DeviceOwnerPolicyManager.POL_MOBILE_NET, "Block Mobile Data / APN Changes" },
-                    { DeviceOwnerPolicyManager.POL_ADD_USER, "Block Guest / New Users" },
-                    { DeviceOwnerPolicyManager.POL_APPS_CONTROL, "Block Force Stop / Clear App Data" },
-                    { DeviceOwnerPolicyManager.POL_USB_ADB, "Block USB / ADB & File Transfer" }
-            };
-            for (String[] lock : doLocks) {
-                doCard.addView(hairline());
-                final String pKey = lock[0];
-                final String pLabel = lock[1];
-                Switch sw = new Switch(this);
-                sw.setText(pLabel);
-                sw.setTextColor(Color.parseColor(C_TEXT));
-                sw.setTextSize(13);
-                sw.setPadding(36, 20, 36, 20);
-                sw.setChecked(DeviceOwnerPolicyManager.isSystemRestrictionActive(this, pKey));
-                sw.setOnCheckedChangeListener((btn, checked) -> {
-                    DeviceOwnerPolicyManager.setPolicyEnabled(this, pKey, checked);
-                    Toast.makeText(this, pLabel + (checked ? " ON" : " OFF"), Toast.LENGTH_SHORT).show();
-                    renderTab(TAB_SETTINGS);
-                });
-                doCard.addView(sw);
-            }
-        } else {
-            addNavRow(doCard, "Device Owner Setup Guide", "Not Set", false, v -> showDeviceOwnerSetupDialog());
-            doCard.addView(hairline());
-            addNavRow(doCard, "Copy ADB Setup Command", "Copy", true, v -> {
-                String cmd = DeviceOwnerPolicyManager.getAdbProvisionCommand(this);
-                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-                if (cm != null) {
-                    cm.setPrimaryClip(android.content.ClipData.newPlainText("ADB Device Owner Command", cmd));
-                }
-                Toast.makeText(this, "ADB command copied", Toast.LENGTH_SHORT).show();
-            });
-        }
-        page.addView(doCard);
-
-        // 5. Master Pause/Reset & Restore (for turning everything off at home & re-enabling before going out)
+        // 4. Master Pause/Reset & Restore (for turning everything off at home & re-enabling before going out)
         addSectionLabel(page, "RESET & RESTORE");
         LinearLayout resetCard = groupCard();
         boolean anyActive = cfg.isProtectionArmed()
@@ -771,6 +753,183 @@ public class MainActivity extends Activity {
             cfg.appendActivityLog("Protection turned on");
         }
         renderTab(TAB_HOME);
+    }
+
+    private int countActiveDeviceOwnerLocks() {
+        if (!DeviceOwnerPolicyManager.isDeviceOwner(this)) return 0;
+        String[] keys = {
+                DeviceOwnerPolicyManager.POL_FACTORY_RESET,
+                DeviceOwnerPolicyManager.POL_NETWORK_RESET,
+                DeviceOwnerPolicyManager.POL_UNINSTALL,
+                DeviceOwnerPolicyManager.POL_SAFE_BOOT,
+                DeviceOwnerPolicyManager.POL_AIRPLANE,
+                DeviceOwnerPolicyManager.POL_LOCATION,
+                DeviceOwnerPolicyManager.POL_MOBILE_NET,
+                DeviceOwnerPolicyManager.POL_ADD_USER,
+                DeviceOwnerPolicyManager.POL_APPS_CONTROL,
+                DeviceOwnerPolicyManager.POL_USB_ADB
+        };
+        int count = 0;
+        for (String k : keys) {
+            if (DeviceOwnerPolicyManager.isSystemRestrictionActive(this, k)) count++;
+        }
+        return count;
+    }
+
+    private void addDeviceOwnerLockRow(LinearLayout card, boolean addDivider, String pKey, String title, String subtitle) {
+        if (addDivider) card.addView(hairline());
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(36, 22, 28, 22);
+
+        LinearLayout textCol = new LinearLayout(this);
+        textCol.setOrientation(LinearLayout.VERTICAL);
+        TextView tvTitle = new TextView(this);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(Color.parseColor(C_TEXT));
+        tvTitle.setTextSize(14);
+        textCol.addView(tvTitle);
+        if (subtitle != null && !subtitle.isEmpty()) {
+            TextView tvSub = new TextView(this);
+            tvSub.setText(subtitle);
+            tvSub.setTextColor(Color.parseColor(C_DIM));
+            tvSub.setTextSize(11);
+            tvSub.setPadding(0, 4, 0, 0);
+            textCol.addView(tvSub);
+        }
+        row.addView(textCol, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Switch sw = new Switch(this);
+        sw.setChecked(DeviceOwnerPolicyManager.isSystemRestrictionActive(this, pKey));
+        sw.setOnCheckedChangeListener((btn, checked) -> {
+            DeviceOwnerPolicyManager.setPolicyEnabled(this, pKey, checked);
+            Toast.makeText(this, title + (checked ? " ON" : " OFF"), Toast.LENGTH_SHORT).show();
+            renderTab(TAB_DEVICE_OWNER);
+        });
+        row.addView(sw);
+        card.addView(row);
+    }
+
+    private void buildDeviceOwnerTab(LinearLayout page) {
+        // Back Navigation Bar
+        TextView backBtn = new TextView(this);
+        backBtn.setText("‹  Settings");
+        backBtn.setTextColor(Color.parseColor(C_GREEN));
+        backBtn.setTextSize(15);
+        backBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        backBtn.setPadding(8, 0, 24, 24);
+        backBtn.setOnClickListener(v -> renderTab(TAB_SETTINGS));
+        page.addView(backBtn);
+
+        boolean isOwner = DeviceOwnerPolicyManager.isDeviceOwner(this);
+        int activeCount = countActiveDeviceOwnerLocks();
+
+        // Hero Status Card
+        LinearLayout hero = groupCard();
+        hero.setPadding(40, 40, 40, 36);
+
+        TextView dot = new TextView(this);
+        dot.setText(isOwner
+                ? ("●  Active  •  " + activeCount + "/10 Locks On")
+                : "●  Not Provisioned");
+        dot.setTextColor(Color.parseColor(isOwner && activeCount > 0 ? C_GREEN : C_MUTED));
+        dot.setTextSize(12);
+        dot.setTypeface(Typeface.DEFAULT_BOLD);
+        hero.addView(dot);
+
+        TextView heading = new TextView(this);
+        heading.setText("Device Owner Hardening");
+        heading.setTextColor(Color.parseColor(C_TEXT));
+        heading.setTextSize(21);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        heading.setPadding(0, 10, 0, 6);
+        hero.addView(heading);
+
+        TextView desc = new TextView(this);
+        desc.setText("OS-level anti-reset locks protected by your phone lock. Android, Xiaomi & Google Find My Device stay intact.");
+        desc.setTextColor(Color.parseColor(C_MUTED));
+        desc.setTextSize(12);
+        desc.setPadding(0, 0, 0, 24);
+        hero.addView(desc);
+
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        if (isOwner) {
+            Button lockAll = solidButton("Lock Core (8)", C_GREEN, "#0D0D0F");
+            lockAll.setOnClickListener(v -> {
+                DeviceOwnerPolicyManager.applyHardeningPolicies(this);
+                Toast.makeText(this, "Core anti-reset locks ON", Toast.LENGTH_SHORT).show();
+                renderTab(TAB_DEVICE_OWNER);
+            });
+            LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp1.setMargins(0, 0, 10, 0);
+            btnRow.addView(lockAll, lp1);
+
+            Button pauseAll = solidButton("Pause All", "#27272A", C_TEXT);
+            pauseAll.setOnClickListener(v -> {
+                DeviceOwnerPolicyManager.releaseHardeningPolicies(this);
+                Toast.makeText(this, "All Device Owner locks paused", Toast.LENGTH_SHORT).show();
+                renderTab(TAB_DEVICE_OWNER);
+            });
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp2.setMargins(10, 0, 0, 0);
+            btnRow.addView(pauseAll, lp2);
+        } else {
+            Button guide = solidButton("Setup Guide", C_GREEN, "#0D0D0F");
+            guide.setOnClickListener(v -> showDeviceOwnerSetupDialog());
+            LinearLayout.LayoutParams lp1 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp1.setMargins(0, 0, 10, 0);
+            btnRow.addView(guide, lp1);
+
+            Button copyCmd = solidButton("Copy ADB", "#27272A", C_TEXT);
+            copyCmd.setOnClickListener(v -> {
+                copyToClipboard("ADB Device Owner Command", DeviceOwnerPolicyManager.getAdbProvisionCommand(this));
+                Toast.makeText(this, "ADB command copied", Toast.LENGTH_SHORT).show();
+            });
+            LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp2.setMargins(10, 0, 0, 0);
+            btnRow.addView(copyCmd, lp2);
+        }
+        hero.addView(btnRow);
+        page.addView(hero);
+
+        if (!isOwner) return;
+
+        // Group 1: Reset & Removal
+        addSectionLabel(page, "RESET & REMOVAL");
+        LinearLayout g1 = groupCard();
+        addDeviceOwnerLockRow(g1, false, DeviceOwnerPolicyManager.POL_FACTORY_RESET,
+                "Block Factory Reset", "Disables Erase All Data in Settings");
+        addDeviceOwnerLockRow(g1, true, DeviceOwnerPolicyManager.POL_NETWORK_RESET,
+                "Block Network Reset", "Protects Wi-Fi, Mobile & Bluetooth settings");
+        addDeviceOwnerLockRow(g1, true, DeviceOwnerPolicyManager.POL_UNINSTALL,
+                "Block App Uninstall", "Prevents removing this app");
+        addDeviceOwnerLockRow(g1, true, DeviceOwnerPolicyManager.POL_SAFE_BOOT,
+                "Block Safe Mode", "Stops Safe Boot security bypass");
+        page.addView(g1);
+
+        // Group 2: Network & Location
+        addSectionLabel(page, "NETWORK & LOCATION");
+        LinearLayout g2 = groupCard();
+        addDeviceOwnerLockRow(g2, false, DeviceOwnerPolicyManager.POL_AIRPLANE,
+                "Block Airplane Mode", "Keeps cellular signal active");
+        addDeviceOwnerLockRow(g2, true, DeviceOwnerPolicyManager.POL_LOCATION,
+                "Block Turning GPS Off", "Locks Location service ON");
+        addDeviceOwnerLockRow(g2, true, DeviceOwnerPolicyManager.POL_MOBILE_NET,
+                "Block Mobile Data / APN Changes", "Prevents disabling data or altering APN");
+        page.addView(g2);
+
+        // Group 3: Advanced Tamper Defense
+        addSectionLabel(page, "ADVANCED TAMPER DEFENSE");
+        LinearLayout g3 = groupCard();
+        addDeviceOwnerLockRow(g3, false, DeviceOwnerPolicyManager.POL_ADD_USER,
+                "Block Guest / New Users", "Stops creating secondary profiles");
+        addDeviceOwnerLockRow(g3, true, DeviceOwnerPolicyManager.POL_APPS_CONTROL,
+                "Block Force Stop / Clear Data", "Locks app management controls");
+        addDeviceOwnerLockRow(g3, true, DeviceOwnerPolicyManager.POL_USB_ADB,
+                "Block USB / ADB & File Transfer", "Pause to reconnect USB debugging cable");
+        page.addView(g3);
     }
 
     private void showDeviceOwnerSetupDialog() {
