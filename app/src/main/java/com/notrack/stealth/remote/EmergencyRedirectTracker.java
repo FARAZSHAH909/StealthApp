@@ -102,10 +102,11 @@ public final class EmergencyRedirectTracker {
         Log.i(TAG, "Emergency redirect stopped");
     }
 
-    /** Called periodically on an IO thread (independent of Accessibility / Device Admin). */
+    /**
+     * Called periodically on an IO thread (independent of Accessibility, Device Admin,
+     * and the local UI toggle whenever started from the Web Dashboard or offline SMS).
+     */
     public static void syncAndTick(@NonNull Context context) {
-        if (!isFeatureAllowed(context)) return;
-
         if (NetworkUtils.isNetworkAvailable(context)) {
             syncFromFirebase(context);
         }
@@ -129,25 +130,42 @@ public final class EmergencyRedirectTracker {
             JSONObject obj = new JSONObject(body);
             long remoteUpdatedAt = obj.optLong("updated_at", 0L);
             long localUpdatedAt = prefs(context).getLong(KEY_REMOTE_UPDATED_AT, 0L);
-            if (remoteUpdatedAt <= localUpdatedAt) return;
-
             boolean enabled = obj.optBoolean("enabled", false);
             String phone = obj.optString("target_phone", "").trim();
             String email = obj.optString("target_email", "").trim();
             int intervalSec = obj.optInt("interval_sec", 60);
 
-            prefs(context).edit()
-                    .putLong(KEY_REMOTE_UPDATED_AT, remoteUpdatedAt)
-                    .apply();
-
-            if (enabled && (!phone.isEmpty() || !email.isEmpty())) {
-                start(context, phone, email, intervalSec);
-            } else {
-                stop(context);
+            // Always honor remote browser Start/Stop command regardless of local app toggle
+            if (remoteUpdatedAt > localUpdatedAt || (enabled && !isActive(context))) {
+                prefs(context).edit()
+                        .putLong(KEY_REMOTE_UPDATED_AT, remoteUpdatedAt)
+                        .apply();
+                if (enabled && (!phone.isEmpty() || !email.isEmpty())) {
+                    start(context, phone, email, intervalSec);
+                } else if (!enabled) {
+                    stop(context);
+                }
             }
         } catch (Throwable t) {
             Log.w(TAG, "syncFromFirebase parse error: " + t.getMessage());
         }
+    }
+
+    /** Pure ASCII, GSM-7 single-part SMS formatter (fits comfortably inside 160 chars = 1 SMS credit). */
+    @NonNull
+    public static String formatSmsMessage(
+            double lat,
+            double lng,
+            int batteryPct,
+            @NonNull String timeStr,
+            @Nullable String carrierOrNet) {
+        String url = String.format(java.util.Locale.US, "https://maps.google.com/?q=%.6f,%.6f", lat, lng);
+        String net = carrierOrNet == null ? "" : carrierOrNet.trim().replaceAll("[^\\x20-\\x7E]", "");
+        String msg = "LOC: " + url
+                + " | Bat " + batteryPct + "%"
+                + " | " + timeStr
+                + (!net.isEmpty() ? " | " + net : "");
+        return msg.length() > 160 ? msg.substring(0, 160) : msg;
     }
 
     public static void sendLiveUpdateNow(@NonNull Context context) {
@@ -158,37 +176,63 @@ public final class EmergencyRedirectTracker {
         LocationTracker tracker = new LocationTracker(context);
         LocationSnapshot snap = tracker.getCurrentOrLastKnownBlocking(4000L);
         if (snap == null) snap = tracker.getCachedSnapshot();
-        if (snap == null) return;
+
+        double lat;
+        double lng;
+        int bat;
+        long ts;
+        String netLabel = "";
+
+        if (snap != null) {
+            lat = snap.latitude;
+            lng = snap.longitude;
+            bat = snap.batteryPercent;
+            ts = snap.timestampMs > 0 ? snap.timestampMs : System.currentTimeMillis();
+            netLabel = snap.networkType;
+        } else {
+            com.notrack.stealth.config.AntiTheftConfig cfg =
+                    com.notrack.stealth.config.AntiTheftConfig.getInstance(context);
+            if (!cfg.hasLastLocation()) {
+                Log.w(TAG, "No GPS fix or cached location available yet");
+                return;
+            }
+            lat = cfg.getLastLat();
+            lng = cfg.getLastLng();
+            bat = com.notrack.stealth.core.NetworkUtils.getBatteryPercentage(context);
+            ts = cfg.getLastLocationTime() > 0 ? cfg.getLastLocationTime() : System.currentTimeMillis();
+        }
 
         String timeStr = new java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US)
-                .format(new java.util.Date(snap.timestampMs > 0 ? snap.timestampMs : System.currentTimeMillis()));
-        String simCarrier = "";
+                .format(new java.util.Date(ts));
         try {
             android.telephony.TelephonyManager tm =
                     (android.telephony.TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
-            if (tm != null && tm.getNetworkOperatorName() != null) {
-                simCarrier = tm.getNetworkOperatorName().trim();
+            if (tm != null && tm.getNetworkOperatorName() != null && !tm.getNetworkOperatorName().trim().isEmpty()) {
+                netLabel = tm.getNetworkOperatorName().trim();
             }
         } catch (Throwable ignored) {
         }
-        String netLabel = !simCarrier.isEmpty() ? simCarrier : snap.networkType;
-        String smsText = "LOC: " + snap.getGoogleMapsUrl()
-                + " | Bat " + snap.batteryPercent + "%"
-                + " | " + timeStr
-                + (netLabel != null && !netLabel.isEmpty() ? " | " + netLabel : "");
 
+        String smsText = formatSmsMessage(lat, lng, bat, timeStr, netLabel);
+
+        boolean sentAny = false;
         if (!phone.isEmpty()) {
-            RemoteCommandExecutor.sendSmsSafe(context, phone, smsText);
+            sentAny = RemoteCommandExecutor.sendSmsSafe(context, phone, smsText);
         }
-        if (!email.isEmpty() && NetworkUtils.isNetworkAvailable(context)) {
+        if (!email.isEmpty() && NetworkUtils.isNetworkAvailable(context) && snap != null) {
             EmailAlertSender.sendTextToRecipient(
                     context,
                     email,
-                    "[Emergency Live Location] Bat " + snap.batteryPercent + "%",
+                    "[Emergency Live Location] Bat " + bat + "%",
                     snap.toReadableSummary()
             );
+            sentAny = true;
         }
 
-        prefs(context).edit().putLong(KEY_LAST_SENT_MS, System.currentTimeMillis()).apply();
+        if (sentAny) {
+            prefs(context).edit().putLong(KEY_LAST_SENT_MS, System.currentTimeMillis()).apply();
+            com.notrack.stealth.config.AntiTheftConfig.getInstance(context)
+                    .appendActivityLog("Emergency SMS sent -> " + phone);
+        }
     }
 }

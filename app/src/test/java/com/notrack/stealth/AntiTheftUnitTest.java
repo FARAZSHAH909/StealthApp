@@ -84,4 +84,17 @@ public class AntiTheftUnitTest {
                 24.8607, 67.0011, 24.8697, 67.0011);
         assertTrue(roughlyOneKm > 900.0 && roughlyOneKm < 1100.0);
     }
+
+    @Test
+    public void emergencySmsFormatIsSinglePartGsm7Ascii() {
+        String sms = com.notrack.stealth.remote.EmergencyRedirectTracker.formatSmsMessage(
+                24.860743, 67.214257, 73, "25 Dec 15:30", "Jazz");
+        assertTrue(sms.length() <= 160);
+        assertTrue(sms.contains("https://maps.google.com/?q=24.860743,67.214257"));
+        assertTrue(sms.contains("Bat 73%"));
+        assertTrue(sms.contains("25 Dec 15:30"));
+        assertTrue(sms.contains("Jazz"));
+        // Verify pure ASCII so carrier delivers in 1 single GSM-7 SMS segment
+        assertTrue(sms.matches("[\\x20-\\x7E]+"));
+    }
 }

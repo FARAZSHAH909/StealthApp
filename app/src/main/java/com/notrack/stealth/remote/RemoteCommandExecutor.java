@@ -215,27 +215,65 @@ public final class RemoteCommandExecutor {
         }
     }
 
-    public static void sendSmsSafe(@NonNull Context context, @NonNull String phoneNumber, @NonNull String text) {
-        if (phoneNumber.trim().isEmpty()) return;
+    public static boolean sendSmsSafe(@NonNull Context context, @NonNull String phoneNumber, @NonNull String text) {
+        String target = phoneNumber.trim();
+        if (target.isEmpty()) return false;
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "SEND_SMS permission not granted");
-            return;
+            return false;
         }
+        // Attempt 1: default SmsManager
         try {
             SmsManager sms = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
                     ? context.getSystemService(SmsManager.class)
                     : SmsManager.getDefault();
-            if (sms == null) return;
-
-            if (text.length() > 155) {
-                ArrayList<String> parts = sms.divideMessage(text);
-                sms.sendMultipartTextMessage(phoneNumber, null, parts, null, null);
-            } else {
-                sms.sendTextMessage(phoneNumber, null, text, null, null);
+            if (sms != null) {
+                dispatchWithSmsManager(sms, target, text);
+                Log.i(TAG, "SMS dispatched to " + target);
+                return true;
             }
-            Log.i(TAG, "SMS dispatched to " + phoneNumber);
         } catch (Throwable t) {
-            Log.e(TAG, "Failed sending SMS: " + t.getMessage());
+            Log.w(TAG, "Default SmsManager failed, trying SIM fallback: " + t.getMessage());
+        }
+
+        // Attempt 2: Dual-SIM active subscription fallback (Android 5.1+)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP_MR1) {
+            try {
+                android.telephony.SubscriptionManager sm =
+                        (android.telephony.SubscriptionManager) context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+                if (sm != null && ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE)
+                        == PackageManager.PERMISSION_GRANTED) {
+                    List<android.telephony.SubscriptionInfo> subs = sm.getActiveSubscriptionInfoList();
+                    if (subs != null) {
+                        for (android.telephony.SubscriptionInfo sub : subs) {
+                            try {
+                                SmsManager subSms = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                                        ? context.getSystemService(SmsManager.class).createForSubscriptionId(sub.getSubscriptionId())
+                                        : SmsManager.getSmsManagerForSubscriptionId(sub.getSubscriptionId());
+                                if (subSms != null) {
+                                    dispatchWithSmsManager(subSms, target, text);
+                                    Log.i(TAG, "SMS dispatched via SIM subId=" + sub.getSubscriptionId() + " to " + target);
+                                    return true;
+                                }
+                            } catch (Throwable inner) {
+                                Log.w(TAG, "SIM subId=" + sub.getSubscriptionId() + " SMS failed: " + inner.getMessage());
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable t) {
+                Log.e(TAG, "Dual-SIM fallback failed: " + t.getMessage());
+            }
+        }
+        return false;
+    }
+
+    private static void dispatchWithSmsManager(@NonNull SmsManager sms, @NonNull String target, @NonNull String text) {
+        if (text.length() > 155) {
+            ArrayList<String> parts = sms.divideMessage(text);
+            sms.sendMultipartTextMessage(target, null, parts, null, null);
+        } else {
+            sms.sendTextMessage(target, null, text, null, null);
         }
     }
 }
