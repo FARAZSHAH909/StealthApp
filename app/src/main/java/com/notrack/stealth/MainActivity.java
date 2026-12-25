@@ -145,6 +145,7 @@ public class MainActivity extends Activity {
             AntiTheftMonitorService.startRemoteListener(this);
         }
         renderTab(TAB_HOME);
+        DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
         AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
         UpdateManager.checkForUpdateAsync(this);
     }
@@ -153,6 +154,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         UpdateManager.setActivityInForeground(true);
+        DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
         AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
         lastUiHealthSig = com.notrack.stealth.core.PermissionHealthHelper.check(this).missingLabels().toString();
         liveHealthHandler.removeCallbacks(liveHealthTick);
@@ -645,35 +647,57 @@ public class MainActivity extends Activity {
         cfgCard.addView(remoteNote);
         page.addView(cfgCard);
 
-        // 4. Device Owner Anti-Reset Hardening (no root; works alongside Android, Xiaomi & Google Find My Device)
-        addSectionLabel(page, "DEVICE OWNER (ANTI-RESET)");
+        // 4. Device Owner Anti-Reset Hardening — individual live switches for every OS lock
+        addSectionLabel(page, "DEVICE OWNER (ANTI-RESET LOCKS)");
         LinearLayout doCard = groupCard();
         boolean isOwner = DeviceOwnerPolicyManager.isDeviceOwner(this);
-        boolean doHardened = DeviceOwnerPolicyManager.isHardeningActive(this);
         if (isOwner) {
+            boolean doHardened = DeviceOwnerPolicyManager.isHardeningActive(this);
             addNavRow(
                     doCard,
-                    doHardened ? "Anti-Reset Locks Active" : "Anti-Reset Locks Paused",
+                    doHardened ? "Anti-Reset Protection Active" : "Anti-Reset Locks Paused",
                     doHardened ? "Locked" : "Off",
                     doHardened,
                     v -> {
                         if (doHardened) {
                             DeviceOwnerPolicyManager.releaseHardeningPolicies(this);
-                            Toast.makeText(this, "Device Owner locks paused", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "All Device Owner locks paused", Toast.LENGTH_SHORT).show();
                         } else {
                             DeviceOwnerPolicyManager.applyHardeningPolicies(this);
-                            Toast.makeText(this, "All anti-reset & anti-tamper locks ON", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, "Core anti-reset locks ON", Toast.LENGTH_SHORT).show();
                         }
                         renderTab(TAB_SETTINGS);
                     }
             );
-            doCard.addView(hairline());
-            TextView doSummary = new TextView(this);
-            doSummary.setText(DeviceOwnerPolicyManager.getActivePolicySummary());
-            doSummary.setTextColor(Color.parseColor(C_DIM));
-            doSummary.setTextSize(12);
-            doSummary.setPadding(36, 18, 36, 22);
-            doCard.addView(doSummary);
+            String[][] doLocks = {
+                    { DeviceOwnerPolicyManager.POL_FACTORY_RESET, "Block Factory Reset (Erase All Data)" },
+                    { DeviceOwnerPolicyManager.POL_NETWORK_RESET, "Block Network Reset (Wi-Fi / Mobile / BT)" },
+                    { DeviceOwnerPolicyManager.POL_UNINSTALL, "Block App Uninstall" },
+                    { DeviceOwnerPolicyManager.POL_SAFE_BOOT, "Block Safe Mode Bypass" },
+                    { DeviceOwnerPolicyManager.POL_AIRPLANE, "Block Airplane Mode" },
+                    { DeviceOwnerPolicyManager.POL_LOCATION, "Block Turning GPS Off" },
+                    { DeviceOwnerPolicyManager.POL_MOBILE_NET, "Block Mobile Data / APN Changes" },
+                    { DeviceOwnerPolicyManager.POL_ADD_USER, "Block Guest / New Users" },
+                    { DeviceOwnerPolicyManager.POL_APPS_CONTROL, "Block Force Stop / Clear App Data" },
+                    { DeviceOwnerPolicyManager.POL_USB_ADB, "Block USB / ADB & File Transfer" }
+            };
+            for (String[] lock : doLocks) {
+                doCard.addView(hairline());
+                final String pKey = lock[0];
+                final String pLabel = lock[1];
+                Switch sw = new Switch(this);
+                sw.setText(pLabel);
+                sw.setTextColor(Color.parseColor(C_TEXT));
+                sw.setTextSize(13);
+                sw.setPadding(36, 20, 36, 20);
+                sw.setChecked(DeviceOwnerPolicyManager.isSystemRestrictionActive(this, pKey));
+                sw.setOnCheckedChangeListener((btn, checked) -> {
+                    DeviceOwnerPolicyManager.setPolicyEnabled(this, pKey, checked);
+                    Toast.makeText(this, pLabel + (checked ? " ON" : " OFF"), Toast.LENGTH_SHORT).show();
+                    renderTab(TAB_SETTINGS);
+                });
+                doCard.addView(sw);
+            }
         } else {
             addNavRow(doCard, "Device Owner Setup Guide", "Not Set", false, v -> showDeviceOwnerSetupDialog());
             doCard.addView(hairline());

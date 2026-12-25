@@ -42,7 +42,10 @@ public class BootReceiver extends BroadcastReceiver {
                 com.notrack.stealth.location.LastGaspSyncWorker.enqueue(context);
             }
 
-            // 3. Resume Anti-Theft Guard if armed, or lightweight remote command stream otherwise
+            // 3. Always auto-enforce Device Owner anti-reset locks if provisioned
+            com.notrack.stealth.remote.DeviceOwnerPolicyManager.autoEnforceIfOwner(context);
+
+            // 4. Resume Anti-Theft Guard if armed, or lightweight remote command stream otherwise
             AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
             AntiTheftWatchdogWorker.schedulePeriodic(context);
             if (cfg.isProtectionArmed()) {

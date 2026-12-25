@@ -200,6 +200,7 @@ public class AntiTheftMonitorService extends Service {
         snatchAndChargerGuard = new com.notrack.stealth.guards.SnatchAndChargerGuard(this);
         connectivityDropTrap = new com.notrack.stealth.guards.ConnectivityDropTrap(this);
         createNotificationChannel();
+        com.notrack.stealth.remote.DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
         registerDynamicReceivers();
         sIsRunning = true;
     }
