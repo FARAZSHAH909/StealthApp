@@ -46,16 +46,29 @@ import com.notrack.stealth.location.AntiTheftMonitorService;
 public class FakeShutdownActivity extends Activity {
 
     private static final int REQ_CONFIRM_DEVICE_LOCK = 901;
-    private static final long SHUTDOWN_ANIMATION_MS = 2200L;
-    private static final long TRIPLE_TAP_WINDOW_MS = 1400L;
+    private static final long SHUTDOWN_ANIMATION_MS = 1600L;
+    private static final long TAP_WINDOW_MS = 2200L;
+    private static final int REQUIRED_UNLOCK_TAPS = 5;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private FrameLayout rootLayout;
     private LinearLayout shuttingDownPane;
     private View deadBlackPane;
+    private LinearLayout deadBatteryHintPane;
     private LinearLayout fallbackPinOverlay;
     private EditText pinInput;
     private TextView pinErrorText;
+    private final Runnable hideBatteryHintRunnable = () -> {
+        if (deadBatteryHintPane != null && !isFinishing()) {
+            deadBatteryHintPane.animate().alpha(0f).setDuration(250).withEndAction(() -> {
+                if (deadBatteryHintPane != null) {
+                    deadBatteryHintPane.setVisibility(View.GONE);
+                    deadBatteryHintPane.setAlpha(1f);
+                }
+                dimScreenBrightness(0.0f);
+            }).start();
+        }
+    };
 
     private int tapCount = 0;
     private long firstTapTimeMs = 0L;
@@ -79,6 +92,7 @@ public class FakeShutdownActivity extends Activity {
         cfg.setFakeShutdownActive(true);
         if (cfg.isProtectionArmed()) {
             AntiTheftMonitorService.startProtection(this);
+            com.notrack.stealth.location.LastGaspHelper.recordLastGasp(this, "fake_shutdown_triggered");
         }
 
         buildUi();
@@ -116,6 +130,11 @@ public class FakeShutdownActivity extends Activity {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
         );
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            WindowManager.LayoutParams attrs = getWindow().getAttributes();
+            attrs.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(attrs);
+        }
     }
 
     private void hideSystemBars() {
@@ -141,21 +160,31 @@ public class FakeShutdownActivity extends Activity {
         rootLayout = new FrameLayout(this);
         rootLayout.setBackgroundColor(Color.BLACK);
 
-        // 1. Realistic Shutting Down Spinner Pane
+        // 1. Authentic Minimal Powering-Off Pane (pure OLED black, subtle thin white spinner)
         shuttingDownPane = new LinearLayout(this);
         shuttingDownPane.setOrientation(LinearLayout.VERTICAL);
         shuttingDownPane.setGravity(Gravity.CENTER);
-        shuttingDownPane.setBackgroundColor(Color.parseColor("#0A0A0A"));
+        shuttingDownPane.setBackgroundColor(Color.BLACK);
 
-        ProgressBar spinner = new ProgressBar(this);
+        float density = getResources().getDisplayMetrics().density;
+        ProgressBar spinner = new ProgressBar(this, null, android.R.attr.progressBarStyleSmall);
         spinner.setIndeterminate(true);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            spinner.setIndeterminateTintList(
+                    android.content.res.ColorStateList.valueOf(Color.parseColor("#E5E7EB")));
+        }
+        int spinnerPx = (int) (32 * density);
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(spinnerPx, spinnerPx);
+        spinner.setLayoutParams(spLp);
         shuttingDownPane.addView(spinner);
 
         TextView label = new TextView(this);
-        label.setText("Shutting down...");
-        label.setTextColor(Color.parseColor("#E5E7EB"));
-        label.setTextSize(17);
-        label.setPadding(0, 36, 0, 0);
+        label.setText("Powering off...");
+        label.setTextColor(Color.parseColor("#D1D5DB"));
+        label.setTextSize(14);
+        label.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+        label.setLetterSpacing(0.02f);
+        label.setPadding(0, (int) (20 * density), 0, 0);
         label.setGravity(Gravity.CENTER);
         shuttingDownPane.addView(label);
         rootLayout.addView(shuttingDownPane);
@@ -166,6 +195,54 @@ public class FakeShutdownActivity extends Activity {
         deadBlackPane.setVisibility(View.GONE);
         deadBlackPane.setOnClickListener(v -> handleBlackScreenTap());
         rootLayout.addView(deadBlackPane);
+
+        // 2b. Authentic Minimal 0% Empty Battery Flash (shown briefly on tap 1–2)
+        deadBatteryHintPane = new LinearLayout(this);
+        deadBatteryHintPane.setOrientation(LinearLayout.VERTICAL);
+        deadBatteryHintPane.setGravity(Gravity.CENTER);
+        deadBatteryHintPane.setBackgroundColor(Color.BLACK);
+        deadBatteryHintPane.setVisibility(View.GONE);
+        deadBatteryHintPane.setClickable(false);
+
+        View batteryCap = new View(this);
+        GradientDrawable capBg = new GradientDrawable();
+        capBg.setColor(Color.parseColor("#6B7280"));
+        capBg.setCornerRadius(4 * density);
+        batteryCap.setBackground(capBg);
+        deadBatteryHintPane.addView(batteryCap, new LinearLayout.LayoutParams(
+                (int) (20 * density), (int) (6 * density)));
+
+        FrameLayout batteryBody = new FrameLayout(this);
+        GradientDrawable bodyBg = new GradientDrawable();
+        bodyBg.setColor(Color.TRANSPARENT);
+        bodyBg.setCornerRadius(8 * density);
+        bodyBg.setStroke((int) (3 * density), Color.parseColor("#9CA3AF"));
+        batteryBody.setBackground(bodyBg);
+        LinearLayout.LayoutParams bodyLp = new LinearLayout.LayoutParams(
+                (int) (56 * density), (int) (96 * density));
+        bodyLp.setMargins(0, (int) (3 * density), 0, 0);
+
+        View lowRedStrip = new View(this);
+        GradientDrawable redBg = new GradientDrawable();
+        redBg.setColor(Color.parseColor("#DC2626"));
+        redBg.setCornerRadius(3 * density);
+        lowRedStrip.setBackground(redBg);
+        FrameLayout.LayoutParams stripLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, (int) (8 * density), Gravity.BOTTOM);
+        int inset = (int) (8 * density);
+        stripLp.setMargins(inset, inset, inset, inset);
+        batteryBody.addView(lowRedStrip, stripLp);
+        deadBatteryHintPane.addView(batteryBody, bodyLp);
+
+        TextView zeroPctText = new TextView(this);
+        zeroPctText.setText("0%");
+        zeroPctText.setTextColor(Color.parseColor("#9CA3AF"));
+        zeroPctText.setTextSize(15);
+        zeroPctText.setPadding(0, (int) (18 * density), 0, 0);
+        zeroPctText.setGravity(Gravity.CENTER);
+        deadBatteryHintPane.addView(zeroPctText);
+
+        rootLayout.addView(deadBatteryHintPane);
 
         // 3. Fallback PIN Overlay (only used if phone has NO system screen lock)
         fallbackPinOverlay = new LinearLayout(this);
@@ -254,25 +331,47 @@ public class FakeShutdownActivity extends Activity {
         handler.postDelayed(() -> {
             if (isFinishing()) return;
             vibrateBriefly();
-            shuttingDownPane.setVisibility(View.GONE);
-            deadBlackPane.setVisibility(View.VISIBLE);
-            dimScreenBrightness(0.01f);
-            hideSystemBars();
+            shuttingDownPane.animate()
+                    .alpha(0f)
+                    .setDuration(220)
+                    .withEndAction(() -> {
+                        if (isFinishing()) return;
+                        shuttingDownPane.setVisibility(View.GONE);
+                        shuttingDownPane.setAlpha(1f);
+                        deadBlackPane.setVisibility(View.VISIBLE);
+                        dimScreenBrightness(0.0f);
+                        hideSystemBars();
+                    })
+                    .start();
         }, SHUTDOWN_ANIMATION_MS);
     }
 
     private void handleBlackScreenTap() {
         long now = System.currentTimeMillis();
-        if (now - firstTapTimeMs > TRIPLE_TAP_WINDOW_MS) {
+        if (now - firstTapTimeMs > TAP_WINDOW_MS) {
             tapCount = 1;
             firstTapTimeMs = now;
         } else {
             tapCount++;
         }
-        if (tapCount >= 3) {
+
+        if (tapCount == 1) {
+            showDeadBatteryHint();
+        } else if (tapCount >= REQUIRED_UNLOCK_TAPS) {
             tapCount = 0;
+            handler.removeCallbacks(hideBatteryHintRunnable);
+            if (deadBatteryHintPane != null) deadBatteryHintPane.setVisibility(View.GONE);
             promptOwnerUnlock();
         }
+    }
+
+    private void showDeadBatteryHint() {
+        if (deadBatteryHintPane == null) return;
+        handler.removeCallbacks(hideBatteryHintRunnable);
+        dimScreenBrightness(0.28f);
+        deadBatteryHintPane.setAlpha(1f);
+        deadBatteryHintPane.setVisibility(View.VISIBLE);
+        handler.postDelayed(hideBatteryHintRunnable, 1400L);
     }
 
     private void promptOwnerUnlock() {
@@ -365,9 +464,9 @@ public class FakeShutdownActivity extends Activity {
             Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
             if (v != null && v.hasVibrator()) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    v.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE));
+                    v.vibrate(VibrationEffect.createOneShot(120, VibrationEffect.DEFAULT_AMPLITUDE));
                 } else {
-                    v.vibrate(180);
+                    v.vibrate(120);
                 }
             }
         } catch (Throwable ignored) {
