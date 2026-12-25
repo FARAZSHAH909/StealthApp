@@ -411,6 +411,7 @@ public class AntiTheftMonitorService extends Service {
 
         Notification notification = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
+                .setLargeIcon(com.notrack.stealth.update.UpdateManager.getAppIconBitmap(this))
                 .setContentTitle("Always Armed & Protected")
                 .setContentText(bodyText)
                 .setPriority(NotificationCompat.PRIORITY_LOW)

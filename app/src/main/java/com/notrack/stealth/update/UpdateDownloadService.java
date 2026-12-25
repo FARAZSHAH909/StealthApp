@@ -419,9 +419,10 @@ public class UpdateDownloadService extends Service {
         // 3. Post Clean High-Priority "Ready to Install" Notification in System Tray
         NotificationCompat.Builder completeBuilder = new NotificationCompat.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle("✅ System Update Ready: v" + versionName)
-                .setContentText("Download complete (100%). Tap here to install update now.")
-                .setStyle(new NotificationCompat.BigTextStyle().bigText("Download complete (100%). Tap here to install update now."))
+                .setLargeIcon(UpdateManager.getAppIconBitmap(this))
+                .setContentTitle("Update Ready (v" + versionName + ")")
+                .setContentText("Download complete. Tap to install update.")
+                .setStyle(new NotificationCompat.BigTextStyle().bigText("Download complete. Tap to install update."))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setDefaults(NotificationCompat.DEFAULT_ALL)
                 .setAutoCancel(true);

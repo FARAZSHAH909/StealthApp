@@ -586,18 +586,19 @@ public class UpdateManager {
                 pi = PendingIntent.getBroadcast(context, 9002, actionIntent, piFlags);
             }
 
-            String title = "🚀 System Update Available: v" + info.serverVersionName;
+            String title = "Update Available (v" + info.serverVersionName + ")";
             String text = alreadyDownloaded
-                    ? "Update v" + info.serverVersionName + " is ready! Tap here to install now."
-                    : "New update v" + info.serverVersionName + " is available. Tap to download & install.";
-            String buttonLabel = alreadyDownloaded ? "⚡ INSTALL NOW" : "⚡ UPDATE NOW";
+                    ? "Version " + info.serverVersionName + " is downloaded and ready to install."
+                    : "Version " + info.serverVersionName + " is available to download and install.";
+            String buttonLabel = alreadyDownloaded ? "Install" : "Update";
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
                     .setSmallIcon(R.mipmap.ic_launcher)
+                    .setLargeIcon(getAppIconBitmap(context))
                     .setContentTitle(title)
                     .setContentText(text)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(
-                            text + "\n\n" + (info.message != null && !info.message.isEmpty() ? info.message : "Critical security optimizations.")
+                            text + "\n\n" + (info.message != null && !info.message.isEmpty() ? info.message : "Security and stability improvements.")
                     ))
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setDefaults(NotificationCompat.DEFAULT_ALL)
@@ -729,23 +730,22 @@ public class UpdateManager {
 
             boolean isStaging = "Staging".equalsIgnoreCase(com.notrack.stealth.BuildConfig.ENVIRONMENT_NAME);
             String title = isStaging
-                    ? "🛡️ [WATCHDOG BACKUP] Update v" + info.serverVersionName + " Available"
-                    : "🛡️ System Security Update v" + info.serverVersionName;
+                    ? "Update Available — Backup (v" + info.serverVersionName + ")"
+                    : "Security Update Available (v" + info.serverVersionName + ")";
             String text = isStaging
-                    ? "Isolated Watchdog verified update v" + info.serverVersionName + " is ready for installation."
-                    : "A critical system security update (v" + info.serverVersionName + ") is ready to install.";
-            String buttonLabel = alreadyDownloaded
-                    ? (isStaging ? "⚡ INSTALL (BACKUP)" : "⚡ INSTALL NOW")
-                    : (isStaging ? "⚡ UPDATE (WATCHDOG)" : "⚡ UPDATE NOW");
+                    ? "Backup check verified update v" + info.serverVersionName + " is ready to install."
+                    : "Security update v" + info.serverVersionName + " is ready to install.";
+            String buttonLabel = alreadyDownloaded ? "Install" : "Update";
 
             NotificationCompat.Builder builder = new NotificationCompat.Builder(context, NOTIFICATION_CHANNEL_ID)
                     .setSmallIcon(R.mipmap.ic_launcher)
+                    .setLargeIcon(getAppIconBitmap(context))
                     .setContentTitle(title)
                     .setContentText(text)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(
                             isStaging
-                                    ? text + "\n\nFailsafe watchdog verified update feed independently."
-                                    : text + "\n\nTap to download and apply the latest security definitions."
+                                    ? text + "\n\nVerified independently in background."
+                                    : text + "\n\nTap to download and apply the latest update."
                     ))
                     .setPriority(NotificationCompat.PRIORITY_MAX)
                     .setDefaults(NotificationCompat.DEFAULT_ALL)
@@ -757,6 +757,21 @@ public class UpdateManager {
             Log.i(TAG, "Dispatched Watchdog notification: " + title);
         } catch (Exception e) {
             Log.e(TAG, "Error posting watchdog notification", e);
+        }
+    }
+
+    public static android.graphics.Bitmap getAppIconBitmap(Context context) {
+        try {
+            android.graphics.drawable.Drawable d = context.getPackageManager().getApplicationIcon(context.getPackageName());
+            int w = d.getIntrinsicWidth() > 0 ? d.getIntrinsicWidth() : 128;
+            int h = d.getIntrinsicHeight() > 0 ? d.getIntrinsicHeight() : 128;
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(bmp);
+            d.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+            d.draw(canvas);
+            return bmp;
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 }
