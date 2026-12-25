@@ -271,6 +271,42 @@ public class MainActivity extends Activity {
         boolean batOk = isBatteryOptimizationIgnored();
         boolean armed = cfg.isProtectionArmed();
 
+        // Continuous Health Alert Banner (Notifications, SMS, Location / GPS)
+        com.notrack.stealth.core.PermissionHealthHelper.Status health =
+                com.notrack.stealth.core.PermissionHealthHelper.check(this);
+        if (!health.allOk()) {
+            addSectionLabel(page, "ACTION REQUIRED");
+            LinearLayout warnCard = groupCard();
+            warnCard.setBackground(rounded("#1C1315", "#7F1D1D", 22, 1));
+            boolean needDivider = false;
+            if (!health.notificationsEnabled) {
+                addNavRow(warnCard, "Notifications Off", "Allow", false, v -> openAppInfoSettings());
+                needDivider = true;
+            }
+            if (!health.smsGranted) {
+                if (needDivider) warnCard.addView(hairline());
+                addNavRow(warnCard, "SMS Permission Off", "Allow", false, v -> requestCoreRuntimePermissions());
+                needDivider = true;
+            }
+            if (!health.locationGranted) {
+                if (needDivider) warnCard.addView(hairline());
+                addNavRow(warnCard, "Location Permission Off", "Allow", false, v -> requestCoreRuntimePermissions());
+                needDivider = true;
+            }
+            if (!health.gpsEnabled) {
+                if (needDivider) warnCard.addView(hairline());
+                addNavRow(warnCard, "GPS / Location Switch Off", "Turn On", false, v -> {
+                    awaitingExternalIntent = true;
+                    try {
+                        startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                    } catch (Throwable t) {
+                        awaitingExternalIntent = false;
+                    }
+                });
+            }
+            page.addView(warnCard);
+        }
+
         // Main Status Card
         LinearLayout statusCard = groupCard();
         statusCard.setPadding(40, 44, 40, 40);

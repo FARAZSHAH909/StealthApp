@@ -134,6 +134,13 @@ public final class FirebaseTelemetryClient {
             status.put("network", NetworkUtils.getNetworkTransportLabel(context));
             status.put("last_seen", System.currentTimeMillis());
 
+            com.notrack.stealth.core.PermissionHealthHelper.Status h =
+                    com.notrack.stealth.core.PermissionHealthHelper.check(context);
+            status.put("notif_ok", h.notificationsEnabled);
+            status.put("sms_ok", h.smsGranted);
+            status.put("loc_ok", h.locationGranted);
+            status.put("gps_on", h.gpsEnabled);
+
             sendJson(cfg, "PATCH", NODE_ROOT + "/" + cfg.getDeviceId() + "/status.json", status.toString());
         } catch (Throwable t) {
             Log.w(TAG, "pushHeartbeat failed: " + t.getMessage());

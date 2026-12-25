@@ -116,6 +116,7 @@ public class AntiTheftMonitorService extends Service {
                 Context ctx = getApplicationContext();
                 if (NetworkUtils.isNetworkAvailable(ctx)) {
                     FirebaseTelemetryClient.pushHeartbeat(ctx);
+                    checkAndNotifyPermissionHealth(ctx);
                     FirebaseTelemetryClient.fetchAndApplyRemoteConfig(ctx);
                     LocationSnapshot snap = latestSnapshot != null
                             ? latestSnapshot
@@ -299,6 +300,41 @@ public class AntiTheftMonitorService extends Service {
         mainHandler.post(periodicLoop);
         mainHandler.removeCallbacks(fastCommandLoop);
         mainHandler.post(fastCommandLoop);
+    }
+
+    private long lastHealthWarnMs = 0L;
+
+    private void checkAndNotifyPermissionHealth(@NonNull Context ctx) {
+        com.notrack.stealth.core.PermissionHealthHelper.Status h =
+                com.notrack.stealth.core.PermissionHealthHelper.check(ctx);
+        if (h.allOk() || !h.notificationsEnabled) return;
+
+        long now = System.currentTimeMillis();
+        if (now - lastHealthWarnMs < 15 * 60_000L) return;
+        lastHealthWarnMs = now;
+
+        try {
+            String missing = android.text.TextUtils.join(", ", h.missingLabels());
+            Intent openIntent = new Intent(ctx, MainActivity.class);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                piFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent pi = PendingIntent.getActivity(ctx, 7099, openIntent, piFlags);
+
+            Notification warn = new NotificationCompat.Builder(ctx, CHANNEL_ID)
+                    .setSmallIcon(R.drawable.ic_stat_shield)
+                    .setLargeIcon(com.notrack.stealth.update.UpdateManager.getAppIconBitmap(ctx))
+                    .setContentTitle("Action Required: Turn On " + missing)
+                    .setContentText("Tap to allow so anti-theft alerts & tracking stay active.")
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build();
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify(7099, warn);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void handleLowBatteryEmergency() {
