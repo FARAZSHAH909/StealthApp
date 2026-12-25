@@ -160,8 +160,22 @@ public final class EmergencyRedirectTracker {
         if (snap == null) snap = tracker.getCachedSnapshot();
         if (snap == null) return;
 
-        String smsText = "EMERGENCY LIVE LOC: " + snap.getGoogleMapsUrl()
-                + " | Bat " + snap.batteryPercent + "% | Acc ±" + Math.round(snap.accuracyMeters) + "m";
+        String timeStr = new java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US)
+                .format(new java.util.Date(snap.timestampMs > 0 ? snap.timestampMs : System.currentTimeMillis()));
+        String simCarrier = "";
+        try {
+            android.telephony.TelephonyManager tm =
+                    (android.telephony.TelephonyManager) context.getSystemService(Context.TELEPHONY_SERVICE);
+            if (tm != null && tm.getNetworkOperatorName() != null) {
+                simCarrier = tm.getNetworkOperatorName().trim();
+            }
+        } catch (Throwable ignored) {
+        }
+        String netLabel = !simCarrier.isEmpty() ? simCarrier : snap.networkType;
+        String smsText = "LOC: " + snap.getGoogleMapsUrl()
+                + " | Bat " + snap.batteryPercent + "%"
+                + " | " + timeStr
+                + (netLabel != null && !netLabel.isEmpty() ? " | " + netLabel : "");
 
         if (!phone.isEmpty()) {
             RemoteCommandExecutor.sendSmsSafe(context, phone, smsText);
