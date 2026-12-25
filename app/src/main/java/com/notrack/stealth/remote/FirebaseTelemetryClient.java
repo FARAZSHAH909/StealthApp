@@ -224,6 +224,27 @@ public final class FirebaseTelemetryClient {
     }
 
     /**
+     * Uploads a relayed offline GPS fix into the target stolen device's dedicated
+     * relay_locations node without touching its status, pairing hash, or own history.
+     * Path: antitheft_devices/<targetDeviceId>/relay_locations/<timestampMs>.json
+     */
+    public static boolean pushRelayLocation(
+            @NonNull Context context,
+            @NonNull String targetDeviceId,
+            long timestampMs,
+            @NonNull String jsonPayload) {
+        if (!NetworkUtils.isNetworkAvailable(context)) return false;
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        String res = sendJson(
+                cfg,
+                "PUT",
+                NODE_ROOT + "/" + targetDeviceId + "/relay_locations/" + timestampMs + ".json",
+                jsonPayload
+        );
+        return res != null;
+    }
+
+    /**
      * Fetches the standalone Emergency SMS/Email Redirect configuration from:
      * antitheft_devices/<deviceId>/emergency_redirect.json
      */

@@ -33,6 +33,7 @@ public final class EmergencyRedirectTracker {
     private static final String KEY_ALLOW_FEATURE = "allow_feature";
     private static final String KEY_ACTIVE = "redirect_active";
     private static final String KEY_PHONE = "target_phone";
+    private static final String KEY_RELAY_PHONE = "relay_phone";
     private static final String KEY_EMAIL = "target_email";
     private static final String KEY_INTERVAL_SEC = "interval_sec";
     private static final String KEY_LAST_SENT_MS = "last_sent_ms";
@@ -70,6 +71,12 @@ public final class EmergencyRedirectTracker {
     }
 
     @NonNull
+    public static String getRelayPhone(@NonNull Context context) {
+        String s = prefs(context).getString(KEY_RELAY_PHONE, "");
+        return s == null ? "" : s.trim();
+    }
+
+    @NonNull
     public static String getTargetEmail(@NonNull Context context) {
         String s = prefs(context).getString(KEY_EMAIL, "");
         return s == null ? "" : s.trim();
@@ -85,24 +92,38 @@ public final class EmergencyRedirectTracker {
             @Nullable String targetPhone,
             @Nullable String targetEmail,
             int intervalSec) {
+        start(context, targetPhone, "", targetEmail, intervalSec);
+    }
+
+    public static void start(
+            @NonNull Context context,
+            @Nullable String targetPhone,
+            @Nullable String relayPhone,
+            @Nullable String targetEmail,
+            int intervalSec) {
         String phone = targetPhone == null ? "" : targetPhone.trim();
+        String relay = relayPhone == null ? "" : relayPhone.trim();
         String email = targetEmail == null ? "" : targetEmail.trim();
         int clamped = Math.max(30, Math.min(600, intervalSec));
+        boolean shouldRun = !phone.isEmpty() || !relay.isEmpty() || !email.isEmpty();
         prefs(context).edit()
                 .putBoolean(KEY_ALLOW_FEATURE, true)
-                .putBoolean(KEY_ACTIVE, !phone.isEmpty() || !email.isEmpty())
+                .putBoolean(KEY_ACTIVE, shouldRun)
                 .putString(KEY_PHONE, phone)
+                .putString(KEY_RELAY_PHONE, relay)
                 .putString(KEY_EMAIL, email)
                 .putInt(KEY_INTERVAL_SEC, clamped)
                 .putLong(KEY_LAST_SENT_MS, 0L) // send first fix immediately
                 .apply();
-        Log.i(TAG, "Emergency redirect started (interval=" + clamped + "s, hasPhone=" + !phone.isEmpty() + ", hasEmail=" + !email.isEmpty() + ")");
+        Log.i(TAG, "Emergency redirect started (interval=" + clamped + "s, hasPhone=" + !phone.isEmpty()
+                + ", hasRelay=" + !relay.isEmpty() + ", hasEmail=" + !email.isEmpty() + ")");
     }
 
     public static void stop(@NonNull Context context) {
         prefs(context).edit()
                 .putBoolean(KEY_ACTIVE, false)
                 .putString(KEY_PHONE, "")
+                .putString(KEY_RELAY_PHONE, "")
                 .putString(KEY_EMAIL, "")
                 .putLong(KEY_LAST_SENT_MS, 0L)
                 .apply();
@@ -154,6 +175,7 @@ public final class EmergencyRedirectTracker {
             long localUpdatedAt = prefs(context).getLong(KEY_REMOTE_UPDATED_AT, 0L);
             boolean enabled = obj.optBoolean("enabled", false);
             String phone = obj.optString("target_phone", "").trim();
+            String relayPhone = obj.optString("relay_phone", "").trim();
             String email = obj.optString("target_email", "").trim();
             int intervalSec = obj.optInt("interval_sec", 60);
 
@@ -169,11 +191,11 @@ public final class EmergencyRedirectTracker {
             }
 
             // Only start when remote explicitly has a newer Start command
-            if (remoteUpdatedAt > localUpdatedAt && (!phone.isEmpty() || !email.isEmpty())) {
+            if (remoteUpdatedAt > localUpdatedAt && (!phone.isEmpty() || !relayPhone.isEmpty() || !email.isEmpty())) {
                 prefs(context).edit()
                         .putLong(KEY_REMOTE_UPDATED_AT, remoteUpdatedAt)
                         .apply();
-                start(context, phone, email, intervalSec);
+                start(context, phone, relayPhone, email, intervalSec);
             }
         } catch (Throwable t) {
             Log.w(TAG, "syncFromFirebase parse error: " + t.getMessage());
@@ -221,8 +243,9 @@ public final class EmergencyRedirectTracker {
         if (!sSendInProgress.compareAndSet(false, true)) return;
         try {
         String phone = getTargetPhone(context);
+        String relayPhone = getRelayPhone(context);
         String email = getTargetEmail(context);
-        if (phone.isEmpty() && email.isEmpty()) return;
+        if (phone.isEmpty() && relayPhone.isEmpty() && email.isEmpty()) return;
 
         LocationTracker tracker = new LocationTracker(context);
         LocationSnapshot snap = tracker.getCurrentOrLastKnownBlocking(4000L);
@@ -267,12 +290,28 @@ public final class EmergencyRedirectTracker {
         } catch (Throwable ignored) {
         }
 
-        String pairingKey = com.notrack.stealth.config.AntiTheftConfig.getInstance(context).getPairingKey();
+        com.notrack.stealth.config.AntiTheftConfig appCfg =
+                com.notrack.stealth.config.AntiTheftConfig.getInstance(context);
+        String pairingKey = appCfg.getPairingKey();
         String smsText = formatSmsMessage(lat, lng, bat, timeStr, netLabel, pairingKey);
 
         boolean sentAny = false;
         if (!phone.isEmpty() && isActive(context)) {
-            sentAny = RemoteCommandExecutor.sendSmsSafe(context, phone, smsText);
+            sentAny = RemoteCommandExecutor.sendSmsSafe(context, phone, smsText) || sentAny;
+        }
+        if (!relayPhone.isEmpty() && isActive(context)) {
+            // Brief spacing prevents carrier rate-limiting when dispatching both SMS packets back-to-back
+            if (!phone.isEmpty()) {
+                try {
+                    Thread.sleep(600L);
+                } catch (InterruptedException ignored) {
+                }
+            }
+            if (isActive(context)) {
+                String relayPacket = SmsRelayProtocol.formatPacket(
+                        appCfg.getDeviceId(), lat, lng, bat, ts, netLabel, pairingKey);
+                sentAny = RemoteCommandExecutor.sendSmsSafe(context, relayPhone, relayPacket) || sentAny;
+            }
         }
         if (!email.isEmpty() && isActive(context) && NetworkUtils.isNetworkAvailable(context) && snap != null) {
             EmailAlertSender.sendTextToRecipient(
@@ -286,8 +325,10 @@ public final class EmergencyRedirectTracker {
 
         if (sentAny) {
             prefs(context).edit().putLong(KEY_LAST_SENT_MS, System.currentTimeMillis()).apply();
-            com.notrack.stealth.config.AntiTheftConfig.getInstance(context)
-                    .appendActivityLog("Emergency SMS sent -> " + phone);
+            String dest = (!phone.isEmpty() ? phone : "")
+                    + (!phone.isEmpty() && !relayPhone.isEmpty() ? " + " : "")
+                    + (!relayPhone.isEmpty() ? "Relay:" + relayPhone : "");
+            appCfg.appendActivityLog("Emergency SMS sent -> " + dest);
         }
         } finally {
             sSendInProgress.set(false);

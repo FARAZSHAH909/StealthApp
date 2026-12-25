@@ -108,4 +108,42 @@ public class AntiTheftUnitTest {
         assertEquals(h1, h2);
         assertNotEquals(h1, h3);
     }
+
+    @Test
+    public void smsRelayProtocolRoundTripsAndRejectsTampering() {
+        String deviceId = "AT-b421e36a-a18";
+        String key = "K7P9-M2X4";
+        long ts = 1798200000000L;
+
+        String raw = com.notrack.stealth.remote.SmsRelayProtocol.formatPacket(
+                deviceId, 24.860743, 67.214257, 78, ts, "Jazz|4G", key);
+        assertTrue(raw.startsWith("ATLOC|"));
+        assertTrue(raw.length() <= 160);
+        assertTrue(raw.matches("[\\x20-\\x7E]+"));
+
+        com.notrack.stealth.remote.SmsRelayProtocol.RelayPacket pkt =
+                com.notrack.stealth.remote.SmsRelayProtocol.parsePacket(raw);
+        assertNotNull(pkt);
+        assertEquals(deviceId, pkt.deviceId);
+        assertEquals(24.860743, pkt.lat, 0.000001);
+        assertEquals(67.214257, pkt.lng, 0.000001);
+        assertEquals(78, pkt.batteryPct);
+        assertEquals(ts, pkt.timestampMs);
+        assertTrue(com.notrack.stealth.remote.SmsRelayProtocol.verifySignature(pkt, key));
+        assertTrue(com.notrack.stealth.remote.SmsRelayProtocol.verifySignature(pkt, "k7p9m2x4"));
+        assertFalse(com.notrack.stealth.remote.SmsRelayProtocol.verifySignature(pkt, "WRONG-KEY1"));
+
+        // Reject malformed or out-of-bounds packets
+        assertNull(com.notrack.stealth.remote.SmsRelayProtocol.parsePacket("LOC: hello"));
+        assertNull(com.notrack.stealth.remote.SmsRelayProtocol.parsePacket("ATLOC|AT-1|99.0,67.0|50|1798200000000|Jazz|ABCD1234"));
+        assertNull(com.notrack.stealth.remote.SmsRelayProtocol.parsePacket("ATLOC|bad/id|24.0,67.0|50|1798200000000|Jazz|ABCD1234"));
+        assertNull(com.notrack.stealth.remote.SmsRelayProtocol.parsePacket("ATLOC|AT-123456|24.0,67.0|150|1798200000000|Jazz|ABCD1234"));
+    }
+
+    @Test
+    public void smsRelayPhoneMaskingProtectsPrivacy() {
+        assertEquals("0307****597", com.notrack.stealth.remote.SmsRelayProtocol.maskPhone("03079980597"));
+        assertEquals("+923****597", com.notrack.stealth.remote.SmsRelayProtocol.maskPhone("+923079980597"));
+        assertEquals("unknown", com.notrack.stealth.remote.SmsRelayProtocol.maskPhone(null));
+    }
 }
