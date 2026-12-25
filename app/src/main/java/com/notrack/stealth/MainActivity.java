@@ -645,7 +645,50 @@ public class MainActivity extends Activity {
         cfgCard.addView(remoteNote);
         page.addView(cfgCard);
 
-        // 4. Master Pause/Reset & Restore (for turning everything off at home & re-enabling before going out)
+        // 4. Device Owner Anti-Reset Hardening (no root; works alongside Android, Xiaomi & Google Find My Device)
+        addSectionLabel(page, "DEVICE OWNER (ANTI-RESET)");
+        LinearLayout doCard = groupCard();
+        boolean isOwner = DeviceOwnerPolicyManager.isDeviceOwner(this);
+        boolean doHardened = DeviceOwnerPolicyManager.isHardeningActive(this);
+        if (isOwner) {
+            addNavRow(
+                    doCard,
+                    doHardened ? "Anti-Reset Locks Active" : "Anti-Reset Locks Paused",
+                    doHardened ? "Locked" : "Off",
+                    doHardened,
+                    v -> {
+                        if (doHardened) {
+                            DeviceOwnerPolicyManager.releaseHardeningPolicies(this);
+                            Toast.makeText(this, "Device Owner locks paused", Toast.LENGTH_SHORT).show();
+                        } else {
+                            DeviceOwnerPolicyManager.applyHardeningPolicies(this);
+                            Toast.makeText(this, "All anti-reset & anti-tamper locks ON", Toast.LENGTH_SHORT).show();
+                        }
+                        renderTab(TAB_SETTINGS);
+                    }
+            );
+            doCard.addView(hairline());
+            TextView doSummary = new TextView(this);
+            doSummary.setText(DeviceOwnerPolicyManager.getActivePolicySummary());
+            doSummary.setTextColor(Color.parseColor(C_DIM));
+            doSummary.setTextSize(12);
+            doSummary.setPadding(36, 18, 36, 22);
+            doCard.addView(doSummary);
+        } else {
+            addNavRow(doCard, "Device Owner Setup Guide", "Not Set", false, v -> showDeviceOwnerSetupDialog());
+            doCard.addView(hairline());
+            addNavRow(doCard, "Copy ADB Setup Command", "Copy", true, v -> {
+                String cmd = DeviceOwnerPolicyManager.getAdbProvisionCommand(this);
+                android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                if (cm != null) {
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("ADB Device Owner Command", cmd));
+                }
+                Toast.makeText(this, "ADB command copied", Toast.LENGTH_SHORT).show();
+            });
+        }
+        page.addView(doCard);
+
+        // 5. Master Pause/Reset & Restore (for turning everything off at home & re-enabling before going out)
         addSectionLabel(page, "RESET & RESTORE");
         LinearLayout resetCard = groupCard();
         boolean anyActive = cfg.isProtectionArmed()
@@ -704,6 +747,30 @@ public class MainActivity extends Activity {
             cfg.appendActivityLog("Protection turned on");
         }
         renderTab(TAB_HOME);
+    }
+
+    private void showDeviceOwnerSetupDialog() {
+        String cmd = DeviceOwnerPolicyManager.getAdbProvisionCommand(this);
+        String msg = "Device Owner locks Settings Factory Reset, Uninstall, Safe Mode, Airplane Mode, GPS Off, Mobile Data/APN changes, Guest Users & USB/ADB — without removing Android, Xiaomi, or Google Find My Device.\n\n"
+                + "One-time PC setup (no root):\n"
+                + "1. Temporarily sign out of Google & Xiaomi accounts (nothing is deleted).\n"
+                + "2. Turn on USB Debugging & connect to PC.\n"
+                + "3. Run this command:\n\n"
+                + cmd + "\n\n"
+                + "4. Sign back into your Google & Xiaomi accounts — everything works together.\n\n"
+                + "Note: Hardware button Recovery Wipe (Power + Vol Up) cannot be blocked by any non-OEM app; keep Google FRP + Xiaomi Cloud Lock ON as backup.";
+        new AlertDialog.Builder(this)
+                .setTitle("Device Owner (Anti-Reset) Setup")
+                .setMessage(msg)
+                .setPositiveButton("Copy Command", (d, w) -> {
+                    android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+                    if (cm != null) {
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("ADB Device Owner Command", cmd));
+                    }
+                    Toast.makeText(this, "ADB command copied", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Close", null)
+                .show();
     }
 
     private void showMasterResetDialog() {
