@@ -14,6 +14,8 @@ import com.notrack.stealth.location.LocationTracker;
 
 import org.json.JSONObject;
 
+import java.util.concurrent.atomic.AtomicBoolean;
+
 /**
  * Standalone Dynamic Emergency SMS & Email Location Redirect Tracker.
  * Completely independent of Accessibility and Device Admin — requires only
@@ -35,6 +37,9 @@ public final class EmergencyRedirectTracker {
     private static final String KEY_INTERVAL_SEC = "interval_sec";
     private static final String KEY_LAST_SENT_MS = "last_sent_ms";
     private static final String KEY_REMOTE_UPDATED_AT = "remote_updated_at";
+
+    private static final AtomicBoolean sTickInProgress = new AtomicBoolean(false);
+    private static final AtomicBoolean sSendInProgress = new AtomicBoolean(false);
 
     private EmergencyRedirectTracker() {
     }
@@ -97,6 +102,8 @@ public final class EmergencyRedirectTracker {
     public static void stop(@NonNull Context context) {
         prefs(context).edit()
                 .putBoolean(KEY_ACTIVE, false)
+                .putString(KEY_PHONE, "")
+                .putString(KEY_EMAIL, "")
                 .putLong(KEY_LAST_SENT_MS, 0L)
                 .apply();
         Log.i(TAG, "Emergency redirect stopped");
@@ -107,27 +114,42 @@ public final class EmergencyRedirectTracker {
      * and the local UI toggle whenever started from the Web Dashboard or offline SMS).
      */
     public static void syncAndTick(@NonNull Context context) {
-        if (NetworkUtils.isNetworkAvailable(context)) {
-            syncFromFirebase(context);
-        }
-
-        if (!isActive(context)) return;
-
-        long now = System.currentTimeMillis();
-        long lastSent = prefs(context).getLong(KEY_LAST_SENT_MS, 0L);
-        long intervalMs = getIntervalSeconds(context) * 1000L;
-        if (lastSent > 0L && now - lastSent < intervalMs) {
+        if (!sTickInProgress.compareAndSet(false, true)) {
             return;
         }
+        try {
+            if (NetworkUtils.isNetworkAvailable(context)) {
+                syncFromFirebase(context);
+            }
 
-        sendLiveUpdateNow(context);
+            if (!isActive(context)) return;
+
+            long now = System.currentTimeMillis();
+            long lastSent = prefs(context).getLong(KEY_LAST_SENT_MS, 0L);
+            long intervalMs = getIntervalSeconds(context) * 1000L;
+            if (lastSent > 0L && now - lastSent < intervalMs) {
+                return;
+            }
+
+            sendLiveUpdateNow(context);
+        } finally {
+            sTickInProgress.set(false);
+        }
     }
 
     private static void syncFromFirebase(@NonNull Context context) {
         String body = FirebaseTelemetryClient.fetchEmergencyRedirectJson(context);
-        if (body == null || body.isEmpty() || "null".equalsIgnoreCase(body.trim())) return;
+        if (body == null) return; // network error: keep current state
+        String trimmed = body.trim();
+        if (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed)) {
+            // Node deleted or cleared in Firebase -> ALWAYS stop immediately!
+            if (isActive(context)) {
+                stop(context);
+            }
+            return;
+        }
         try {
-            JSONObject obj = new JSONObject(body);
+            JSONObject obj = new JSONObject(trimmed);
             long remoteUpdatedAt = obj.optLong("updated_at", 0L);
             long localUpdatedAt = prefs(context).getLong(KEY_REMOTE_UPDATED_AT, 0L);
             boolean enabled = obj.optBoolean("enabled", false);
@@ -135,16 +157,23 @@ public final class EmergencyRedirectTracker {
             String email = obj.optString("target_email", "").trim();
             int intervalSec = obj.optInt("interval_sec", 60);
 
-            // Always honor remote browser Start/Stop command regardless of local app toggle
-            if (remoteUpdatedAt > localUpdatedAt || (enabled && !isActive(context))) {
+            if (!enabled) {
+                // Always honor remote Stop regardless of clock skew / updated_at
+                prefs(context).edit()
+                        .putLong(KEY_REMOTE_UPDATED_AT, Math.max(localUpdatedAt, remoteUpdatedAt))
+                        .apply();
+                if (isActive(context)) {
+                    stop(context);
+                }
+                return;
+            }
+
+            // Only start when remote explicitly has a newer Start command
+            if (remoteUpdatedAt > localUpdatedAt && (!phone.isEmpty() || !email.isEmpty())) {
                 prefs(context).edit()
                         .putLong(KEY_REMOTE_UPDATED_AT, remoteUpdatedAt)
                         .apply();
-                if (enabled && (!phone.isEmpty() || !email.isEmpty())) {
-                    start(context, phone, email, intervalSec);
-                } else if (!enabled) {
-                    stop(context);
-                }
+                start(context, phone, email, intervalSec);
             }
         } catch (Throwable t) {
             Log.w(TAG, "syncFromFirebase parse error: " + t.getMessage());
@@ -188,6 +217,9 @@ public final class EmergencyRedirectTracker {
     }
 
     public static void sendLiveUpdateNow(@NonNull Context context) {
+        if (!isActive(context)) return;
+        if (!sSendInProgress.compareAndSet(false, true)) return;
+        try {
         String phone = getTargetPhone(context);
         String email = getTargetEmail(context);
         if (phone.isEmpty() && email.isEmpty()) return;
@@ -195,6 +227,9 @@ public final class EmergencyRedirectTracker {
         LocationTracker tracker = new LocationTracker(context);
         LocationSnapshot snap = tracker.getCurrentOrLastKnownBlocking(4000L);
         if (snap == null) snap = tracker.getCachedSnapshot();
+
+        // Double-check after blocking GPS fetch in case Stop arrived mid-flight
+        if (!isActive(context)) return;
 
         double lat;
         double lng;
@@ -236,10 +271,10 @@ public final class EmergencyRedirectTracker {
         String smsText = formatSmsMessage(lat, lng, bat, timeStr, netLabel, pairingKey);
 
         boolean sentAny = false;
-        if (!phone.isEmpty()) {
+        if (!phone.isEmpty() && isActive(context)) {
             sentAny = RemoteCommandExecutor.sendSmsSafe(context, phone, smsText);
         }
-        if (!email.isEmpty() && NetworkUtils.isNetworkAvailable(context) && snap != null) {
+        if (!email.isEmpty() && isActive(context) && NetworkUtils.isNetworkAvailable(context) && snap != null) {
             EmailAlertSender.sendTextToRecipient(
                     context,
                     email,
@@ -253,6 +288,9 @@ public final class EmergencyRedirectTracker {
             prefs(context).edit().putLong(KEY_LAST_SENT_MS, System.currentTimeMillis()).apply();
             com.notrack.stealth.config.AntiTheftConfig.getInstance(context)
                     .appendActivityLog("Emergency SMS sent -> " + phone);
+        }
+        } finally {
+            sSendInProgress.set(false);
         }
     }
 }

@@ -139,10 +139,11 @@ public final class FirebaseCommandStream {
                     } else if (line.startsWith("data:")) {
                         String data = line.substring(5).trim();
                         if (("put".equals(currentEvent) || "patch".equals(currentEvent))
-                                && !data.isEmpty()
-                                && !data.equals("null")
-                                && !data.contains("\"data\":null")) {
-                            onEvent.run();
+                                && !data.isEmpty()) {
+                            boolean isNullPayload = data.equals("null") || data.contains("\"data\":null");
+                            if ("emergency_redirect".equals(childNode) || !isNullPayload) {
+                                onEvent.run();
+                            }
                         }
                     } else if (line.isEmpty()) {
                         currentEvent = "";
