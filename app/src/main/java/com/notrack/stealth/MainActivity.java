@@ -965,7 +965,7 @@ public class MainActivity extends Activity {
 
         new AlertDialog.Builder(this)
                 .setTitle("Deactivate & Reset All?")
-                .setMessage("This stops monitoring, siren, watchdog, disables all security guards, turns off Device Admin & Accessibility Power Guard, and returns the app to standby.\n\nNote: Android requires your manual tap to grant OS permissions again later.")
+                .setMessage("This stops monitoring, siren, watchdog, disables all security guards & Accessibility Power Guard, and returns the app to standby.\n\nNotifications and all Device Owner locks will stay active.")
                 .setView(revokePermsBox)
                 .setNegativeButton("Cancel", null)
                 .setPositiveButton("Deactivate All", (d, w) -> performMasterReset(revokePermsBox.isChecked()))
@@ -986,16 +986,18 @@ public class MainActivity extends Activity {
         cfg.setGeofenceEnabled(false);
         cfg.setLastGaspEnabled(false);
 
-        DeviceOwnerPolicyManager.releaseHardeningPolicies(this);
+        // Preserve all Device Owner locks & settings untouched!
         SirenManager.stopSiren(this);
         AntiTheftMonitorService.stopProtection(this);
         AntiTheftWatchdogWorker.cancel(this);
 
-        // Remove self as Device Admin cleanly
+        // Only remove Device Admin when NOT Device Owner (preserve Device Owner strictly)
         try {
-            DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
-            if (dpm != null && dpm.isAdminActive(AntiTheftDeviceAdminReceiver.getComponentName(this))) {
-                dpm.removeActiveAdmin(AntiTheftDeviceAdminReceiver.getComponentName(this));
+            if (!DeviceOwnerPolicyManager.isDeviceOwner(this)) {
+                DevicePolicyManager dpm = (DevicePolicyManager) getSystemService(DEVICE_POLICY_SERVICE);
+                if (dpm != null && dpm.isAdminActive(AntiTheftDeviceAdminReceiver.getComponentName(this))) {
+                    dpm.removeActiveAdmin(AntiTheftDeviceAdminReceiver.getComponentName(this));
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -1003,7 +1005,7 @@ public class MainActivity extends Activity {
         // Disable Accessibility Power Guard cleanly (API 24+)
         PowerMenuAccessibilityService.disableSelfIfConnected();
 
-        cfg.appendActivityLog("Master reset: all guards deactivated");
+        cfg.appendActivityLog("Master reset: guards off (Notifications & Device Owner preserved)");
 
         if (revokeRuntimePerms && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             List<String> perms = new ArrayList<>();
@@ -1016,10 +1018,10 @@ public class MainActivity extends Activity {
             perms.add(Manifest.permission.READ_PHONE_NUMBERS);
             perms.add(Manifest.permission.RECEIVE_SMS);
             perms.add(Manifest.permission.SEND_SMS);
-            perms.add(Manifest.permission.POST_NOTIFICATIONS);
+            // POST_NOTIFICATIONS intentionally preserved so alerts & notifications never stop!
             try {
                 revokeSelfPermissionsOnKill(perms);
-                Toast.makeText(this, "All guards off. Reopen app to complete permission reset.", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "Reset done (Notifications & Device Owner kept). Reopen app.", Toast.LENGTH_LONG).show();
                 finishAffinity();
                 return;
             } catch (Throwable t) {
@@ -1027,13 +1029,13 @@ public class MainActivity extends Activity {
                 return;
             }
         } else if (revokeRuntimePerms) {
-            Toast.makeText(this, "All guards off. Revoke permissions in App Info.", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "Reset done (Notifications & Device Owner kept). Revoke other perms in App Info.", Toast.LENGTH_LONG).show();
             openAppInfoSettings();
             return;
         }
 
         AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
-        Toast.makeText(this, "All guards & admin deactivated (standby)", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, "Guards off (Notifications & Device Owner kept)", Toast.LENGTH_SHORT).show();
         renderTab(TAB_SETTINGS);
     }
 
