@@ -58,7 +58,8 @@ public class SmsCommandReceiver extends BroadcastReceiver {
         if (!Telephony.Sms.Intents.SMS_RECEIVED_ACTION.equals(intent.getAction())) return;
 
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
-        if (!cfg.isProtectionArmed() || !cfg.hasSmsCommandPin()) return;
+        // Allow authenticated SMS remote commands even when Protection is OFF
+        if (!cfg.hasSmsCommandPin()) return;
 
         SmsMessage[] messages = Telephony.Sms.Intents.getMessagesFromIntent(intent);
         if (messages == null || messages.length == 0) return;
