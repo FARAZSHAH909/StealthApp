@@ -1164,6 +1164,16 @@ public class MainActivity extends Activity {
         PowerMenuAccessibilityService.disableSelfIfConnected();
 
         cfg.appendActivityLog("Master reset: guards off (Notifications & Device Owner preserved)");
+        final android.content.Context appCtxForReset = getApplicationContext();
+        com.notrack.stealth.core.SafeExecutor.runIo("master-reset-fcm-alert", () -> {
+            com.notrack.stealth.remote.FirebaseTelemetryClient.pushAlertEvent(
+                    appCtxForReset,
+                    "MASTER_RESET",
+                    "All guards were deactivated & reset from app (Notifications & Device Owner kept)",
+                    null
+            );
+            com.notrack.stealth.remote.FirebaseTelemetryClient.pushHeartbeat(appCtxForReset);
+        });
 
         if (revokeRuntimePerms && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             List<String> perms = new ArrayList<>();

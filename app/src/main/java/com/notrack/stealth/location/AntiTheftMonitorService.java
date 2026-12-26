@@ -63,6 +63,7 @@ public class AntiTheftMonitorService extends Service {
 
     private static final long SYNC_POLL_INTERVAL_MS = 20_000L;
     private static final long FAST_CMD_POLL_INTERVAL_MS = 4_000L;
+    private static final long STANDBY_HEARTBEAT_INTERVAL_MS = 30_000L;
     private static final long UPDATE_CHECK_INTERVAL_MS = 5 * 60_000L;
     private static final long LOW_BATTERY_COOLDOWN_MS = 15 * 60_000L;
     private static final int LOW_BATTERY_THRESHOLD_PCT = 15;
@@ -80,6 +81,7 @@ public class AntiTheftMonitorService extends Service {
     private boolean receiversRegistered = false;
     private long lastRtdbLocationPushMs = 0L;
     private long lastCommandPollMs = 0L;
+    private long lastStandbyHeartbeatMs = 0L;
     private long lastUpdateCheckMs = System.currentTimeMillis();
     private final java.util.concurrent.atomic.AtomicBoolean commandPollInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
 
@@ -94,11 +96,20 @@ public class AntiTheftMonitorService extends Service {
         if (shouldCheckUpdate) {
             lastUpdateCheckMs = now;
         }
+        final boolean isStandby = !AntiTheftConfig.getInstance(getApplicationContext()).isProtectionArmed();
+        final boolean shouldPushStandbyHb = isStandby && (now - lastStandbyHeartbeatMs >= STANDBY_HEARTBEAT_INTERVAL_MS);
+        if (shouldPushStandbyHb) {
+            lastStandbyHeartbeatMs = now;
+        }
         SafeExecutor.runIo("fast-command-poll", () -> {
             try {
                 Context ctx = getApplicationContext();
                 if (NetworkUtils.isNetworkAvailable(ctx)) {
                     RemoteCommandExecutor.pollAndExecuteRemoteCommands(ctx);
+                    if (shouldPushStandbyHb) {
+                        // Keep permission status & FCM token fresh in Firebase even after Deactivate/Reset All
+                        FirebaseTelemetryClient.pushHeartbeat(ctx);
+                    }
                     if (shouldCheckUpdate) {
                         com.notrack.stealth.update.UpdateManager.checkForUpdateSync(ctx);
                     }
