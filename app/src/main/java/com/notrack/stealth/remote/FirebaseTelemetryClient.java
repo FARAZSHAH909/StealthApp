@@ -522,9 +522,11 @@ public final class FirebaseTelemetryClient {
                     cfg.setSmsCommandPin(smsPin);
                 }
             }
-            String label = (memberLabel == null || memberLabel.trim().isEmpty())
-                    ? (Build.MANUFACTURER + " " + Build.MODEL)
-                    : memberLabel.trim();
+            String inputLabel = memberLabel == null ? "" : memberLabel.trim();
+            String savedLabel = cfg.getLastMemberLabel();
+            String label = !inputLabel.isEmpty()
+                    ? inputLabel
+                    : (!savedLabel.isEmpty() ? savedLabel : (Build.MANUFACTURER + " " + Build.MODEL));
 
             cfg.setFamilyId(code);
             cfg.setFamilyName(famName);

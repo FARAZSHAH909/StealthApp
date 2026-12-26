@@ -77,6 +77,7 @@ public final class AntiTheftConfig {
     private static final String KEY_FAMILY_ID = "family_id";
     private static final String KEY_FAMILY_NAME = "family_name";
     private static final String KEY_MEMBER_LABEL = "member_label";
+    private static final String KEY_LAST_MEMBER_LABEL = "last_member_label";
     private static final String KEY_FAMILY_ROSTER_JSON = "family_roster_json";
 
     public static final String DEFAULT_RTDB_BASE_URL = "https://stealthapp-50da2-default-rtdb.firebaseio.com";
@@ -657,7 +658,18 @@ public final class AntiTheftConfig {
     }
 
     public void setMemberLabel(@Nullable String label) {
-        prefs.edit().putString(KEY_MEMBER_LABEL, safeTrim(label)).apply();
+        String clean = safeTrim(label);
+        prefs.edit().putString(KEY_MEMBER_LABEL, clean).apply();
+        if (!clean.isEmpty()) {
+            prefs.edit().putString(KEY_LAST_MEMBER_LABEL, clean).apply();
+        }
+    }
+
+    /** Remembered across Disconnect -> Rejoin so entering only Join Code auto-fetches name. */
+    @NonNull
+    public String getLastMemberLabel() {
+        String saved = safeGet(KEY_LAST_MEMBER_LABEL);
+        return saved.isEmpty() ? safeGet(KEY_MEMBER_LABEL) : saved;
     }
 
     public void setFamilyRosterJson(@Nullable String json) {

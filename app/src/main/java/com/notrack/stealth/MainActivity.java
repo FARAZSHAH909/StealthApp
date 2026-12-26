@@ -422,27 +422,8 @@ public class MainActivity extends Activity {
             });
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            slp.setMargins(0, 0, 0, 20);
+            slp.setMargins(0, 0, 0, 28);
             page.addView(stopBtn, slp);
-        }
-
-        // Persistent Emergency Kill Switch whenever SMS tracking is active (Manual & Family Mode)
-        if (com.notrack.stealth.remote.EmergencyRedirectTracker.isActive(this)) {
-            int sent = com.notrack.stealth.remote.EmergencyRedirectTracker.getSessionSentCount(this);
-            Button killSmsBtn = solidButton(
-                    "EMERGENCY STOP SMS (" + sent + " sent)",
-                    C_RED,
-                    "#FFFFFF"
-            );
-            killSmsBtn.setOnClickListener(v -> {
-                com.notrack.stealth.remote.EmergencyRedirectTracker.emergencyStopAll(this);
-                Toast.makeText(this, "ALL SMS tracking stopped permanently", Toast.LENGTH_LONG).show();
-                renderTab(currentTab);
-            });
-            LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            klp.setMargins(0, 0, 0, 24);
-            page.addView(killSmsBtn, klp);
         }
 
         if (showWelcome) {
@@ -1457,8 +1438,8 @@ public class MainActivity extends Activity {
         famDesc.setPadding(0, 0, 0, 14);
         famCard.addView(famDesc);
 
-        EditText nameInput = addInput(famCard, "YOUR NAME / PHONE LABEL", "e.g. Sister's Phone",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, "");
+        EditText nameInput = addInput(famCard, "YOUR NAME / PHONE LABEL (auto-saved)", "e.g. Sister's Phone",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, cfg.getLastMemberLabel());
         EditText codeInput = addInput(famCard, "FAMILY JOIN CODE", "e.g. FAM-4829",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "");
 
@@ -1822,21 +1803,11 @@ public class MainActivity extends Activity {
         });
         page.addView(rosterCard);
 
-        // CLEAN FOOTER ACTION — zero manual controls exposed in Family Mode
+        // CLEAN FOOTER ACTION — Disconnect / Leave Family (no SMS Stop button inside phone app!)
         addSectionLabel(page, "FAMILY");
         LinearLayout actions = groupCard();
         addNavRow(actions, "Disconnect / Leave Family", "Leave", false, v -> confirmLeaveFamily(cfg));
-        // Always-visible bottom Emergency Stop SMS button in Family Mode too
-        Button famKillSms = solidButton("Emergency Stop All SMS", "#7F1D1D", "#FECACA");
-        famKillSms.setOnClickListener(v -> {
-            com.notrack.stealth.remote.EmergencyRedirectTracker.emergencyStopAll(this);
-            Toast.makeText(this, "Emergency Stop sent — all SMS tracking OFF", Toast.LENGTH_LONG).show();
-            renderTab(TAB_HOME);
-        });
-        LinearLayout.LayoutParams fklp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        fklp.setMargins(0, 24, 0, 12);
-        page.addView(famKillSms, fklp);
+        page.addView(actions);
     }
 
     private void showJoinFamilyDialog() {
@@ -2068,7 +2039,17 @@ public class MainActivity extends Activity {
         b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setPadding(24, 26, 24, 26);
-        b.setBackground(rounded(bgHex, bgHex, 16, 0));
+        int baseColor = Color.parseColor(bgHex);
+        int pressedColor = darkenColor(baseColor, 0.78f);
+        android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
+        GradientDrawable pressed = new GradientDrawable();
+        pressed.setColor(pressedColor);
+        pressed.setCornerRadius(16);
+        GradientDrawable normal = rounded(bgHex, bgHex, 16, 0);
+        sld.addState(new int[]{android.R.attr.state_pressed}, pressed);
+        sld.addState(new int[]{}, normal);
+        b.setBackground(sld);
+        attachTapFeedback(b);
         return b;
     }
 
@@ -2080,8 +2061,33 @@ public class MainActivity extends Activity {
         b.setTextSize(14);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setPadding(24, 26, 24, 26);
-        b.setBackground(rounded(C_BG, C_BORDER, 16, 1));
+        android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
+        sld.addState(new int[]{android.R.attr.state_pressed}, rounded("#27272A", C_GREEN, 16, 2));
+        sld.addState(new int[]{}, rounded(C_BG, C_BORDER, 16, 1));
+        b.setBackground(sld);
+        attachTapFeedback(b);
         return b;
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void attachTapFeedback(Button b) {
+        b.setOnTouchListener((v, event) -> {
+            int act = event.getAction();
+            if (act == android.view.MotionEvent.ACTION_DOWN) {
+                v.animate().scaleX(0.97f).scaleY(0.97f).alpha(0.88f).setDuration(80).start();
+            } else if (act == android.view.MotionEvent.ACTION_UP || act == android.view.MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(120).start();
+            }
+            return false;
+        });
+    }
+
+    private int darkenColor(int color, float factor) {
+        int a = Color.alpha(color);
+        int r = Math.max(0, Math.round(Color.red(color) * factor));
+        int g = Math.max(0, Math.round(Color.green(color) * factor));
+        int b = Math.max(0, Math.round(Color.blue(color) * factor));
+        return Color.argb(a, r, g, b);
     }
 
     private View hairline() {

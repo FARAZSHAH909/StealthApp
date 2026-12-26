@@ -22,6 +22,11 @@ import com.notrack.stealth.location.AntiTheftMonitorService;
 public class AntiTheftDeviceAdminReceiver extends DeviceAdminReceiver {
 
     private static final String TAG = "AntiTheftDeviceAdmin";
+    private static final String PREFS_PWD = "at_pwd_attempts_v1";
+    private static final String KEY_FAIL_COUNT = "fail_count";
+    private static final String KEY_FIRST_FAIL_MS = "first_fail_ms";
+    private static final int INTRUDER_TRIGGER_THRESHOLD = 3; // Wait for 3 wrong attempts before photo/SMS alert
+    private static final long FAIL_WINDOW_MS = 2 * 60_000L; // Reset count after 2 minutes of calm
 
     @NonNull
     public static ComponentName getComponentName(@NonNull Context context) {
@@ -97,10 +102,48 @@ public class AntiTheftDeviceAdminReceiver extends DeviceAdminReceiver {
         handleLockscreenPasswordFailure(context);
     }
 
+    @Override
+    public void onPasswordSucceeded(@NonNull Context context, @NonNull Intent intent, @NonNull UserHandle user) {
+        super.onPasswordSucceeded(context, intent, user);
+        resetPasswordFailureCount(context);
+    }
+
+    @Override
+    public void onPasswordSucceeded(@NonNull Context context, @NonNull Intent intent) {
+        super.onPasswordSucceeded(context, intent);
+        resetPasswordFailureCount(context);
+    }
+
+    private void resetPasswordFailureCount(@NonNull Context context) {
+        context.getApplicationContext()
+                .getSharedPreferences(PREFS_PWD, Context.MODE_PRIVATE)
+                .edit()
+                .putInt(KEY_FAIL_COUNT, 0)
+                .putLong(KEY_FIRST_FAIL_MS, 0L)
+                .apply();
+    }
+
     private void handleLockscreenPasswordFailure(@NonNull Context context) {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
         if (!cfg.isProtectionArmed()) return;
-        Log.w(TAG, "System lockscreen password failed — triggering intruder capture");
-        AntiTheftMonitorService.triggerIntruderCapture(context, "System Lockscreen Wrong Password");
+        android.content.SharedPreferences p = context.getApplicationContext()
+                .getSharedPreferences(PREFS_PWD, Context.MODE_PRIVATE);
+        long now = System.currentTimeMillis();
+        long firstFail = p.getLong(KEY_FIRST_FAIL_MS, 0L);
+        int count = p.getInt(KEY_FAIL_COUNT, 0);
+        if (firstFail == 0L || now - firstFail > FAIL_WINDOW_MS) {
+            firstFail = now;
+            count = 0;
+        }
+        count++;
+        if (count >= INTRUDER_TRIGGER_THRESHOLD) {
+            p.edit().putInt(KEY_FAIL_COUNT, 0).putLong(KEY_FIRST_FAIL_MS, 0L).apply();
+            Log.w(TAG, "Lockscreen failed " + count + " times — triggering intruder capture");
+            AntiTheftMonitorService.triggerIntruderCapture(
+                    context, "System Lockscreen Wrong Password (" + count + " attempts)");
+        } else {
+            p.edit().putInt(KEY_FAIL_COUNT, count).putLong(KEY_FIRST_FAIL_MS, firstFail).apply();
+            Log.i(TAG, "Lockscreen wrong attempt " + count + "/" + INTRUDER_TRIGGER_THRESHOLD + " (waiting)");
+        }
     }
 }
