@@ -348,6 +348,7 @@ public final class FirebaseTelemetryClient {
             if (changed) {
                 cfg.appendActivityLog("Alert config synced from Web Dashboard");
                 Log.i(TAG, "Applied updated remote alert config from Web Dashboard");
+                broadcastUiStateChanged(context);
             }
             return changed;
         } catch (Throwable t) {
@@ -357,6 +358,16 @@ public final class FirebaseTelemetryClient {
     }
 
     public static final String ACTION_FAMILY_DETACHED = "com.notrack.stealth.action.FAMILY_DETACHED";
+    public static final String ACTION_UI_STATE_CHANGED = "com.notrack.stealth.action.UI_STATE_CHANGED";
+
+    public static void broadcastUiStateChanged(@NonNull Context context) {
+        try {
+            android.content.Intent i = new android.content.Intent(ACTION_UI_STATE_CHANGED);
+            i.setPackage(context.getPackageName());
+            context.sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
+    }
 
     /**
      * Fetches the family roster (family name + connected member phones) so BOTH
@@ -418,7 +429,12 @@ public final class FirebaseTelemetryClient {
             cached.put("name", famName);
             cached.put("members", arr);
             cached.put("fetched_at", System.currentTimeMillis());
-            cfg.setFamilyRosterJson(cached.toString());
+            String prevRoster = cfg.getFamilyRosterJson();
+            String nextRoster = cached.toString();
+            cfg.setFamilyRosterJson(nextRoster);
+            if (!nextRoster.equals(prevRoster)) {
+                broadcastUiStateChanged(context);
+            }
             return cached;
         } catch (Throwable t) {
             Log.w(TAG, "fetchFamilyOverview error: " + t.getMessage());

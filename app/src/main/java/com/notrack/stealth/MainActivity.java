@@ -102,7 +102,8 @@ public class MainActivity extends Activity {
     private final android.content.BroadcastReceiver liveLocationReceiver = new android.content.BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            if (intent != null && com.notrack.stealth.remote.FirebaseTelemetryClient.ACTION_FAMILY_DETACHED.equals(intent.getAction())) {
+            String action = intent != null ? intent.getAction() : "";
+            if (com.notrack.stealth.remote.FirebaseTelemetryClient.ACTION_FAMILY_DETACHED.equals(action)) {
                 forceShowWelcome = true;
                 adminTempUnlocked = false;
                 String reason = intent.getStringExtra("reason");
@@ -110,6 +111,14 @@ public class MainActivity extends Activity {
                         (reason != null ? reason : "Family disconnected") + " — choose mode again",
                         Toast.LENGTH_LONG).show();
                 renderTab(TAB_HOME);
+                return;
+            }
+            if (SirenManager.ACTION_SIREN_STATE_CHANGED.equals(action)
+                    || com.notrack.stealth.remote.FirebaseTelemetryClient.ACTION_UI_STATE_CHANGED.equals(action)) {
+                // Never interrupt user while typing on Welcome Screen unless Siren is ringing
+                if (!isWelcomeModeActive(AntiTheftConfig.getInstance(MainActivity.this)) || SirenManager.isRunning()) {
+                    renderTab(currentTab);
+                }
                 return;
             }
             checkHealthAndRefreshIfChanged();
@@ -199,6 +208,8 @@ public class MainActivity extends Activity {
                 f.addAction(android.location.LocationManager.PROVIDERS_CHANGED_ACTION);
                 f.addAction(android.location.LocationManager.MODE_CHANGED_ACTION);
                 f.addAction(com.notrack.stealth.remote.FirebaseTelemetryClient.ACTION_FAMILY_DETACHED);
+                f.addAction(com.notrack.stealth.remote.FirebaseTelemetryClient.ACTION_UI_STATE_CHANGED);
+                f.addAction(SirenManager.ACTION_SIREN_STATE_CHANGED);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     registerReceiver(liveLocationReceiver, f, Context.RECEIVER_NOT_EXPORTED);
                 } else {
