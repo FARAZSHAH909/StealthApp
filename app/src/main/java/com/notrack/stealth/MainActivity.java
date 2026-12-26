@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
     private LinearLayout bottomNavBar;
     private View bottomNavHairline;
     private boolean adminTempUnlocked = false;
+    private boolean forceShowWelcome = false;
     private final TextView[] navItems = new TextView[4];
     private TextView mUpdateStatusView;
 
@@ -363,7 +364,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isWelcomeModeActive(AntiTheftConfig cfg) {
-        return !cfg.hasChosenMode() && !DeviceOwnerPolicyManager.isDeviceOwner(this);
+        return forceShowWelcome || !cfg.hasChosenMode();
     }
 
     private void renderTab(int tab) {
@@ -768,7 +769,8 @@ public class MainActivity extends Activity {
         } else {
             addNavRow(famCard, "Join Family (Simple Mode)", "Code", false, v -> showJoinFamilyDialog());
             famCard.addView(hairline());
-            addNavRow(famCard, "Open Mode Welcome Screen", "Switch", false, v -> {
+            addNavRow(famCard, "Switch Mode (Family / Manual)", "Change", false, v -> {
+                forceShowWelcome = true;
                 cfg.setModeChosen(false);
                 adminTempUnlocked = false;
                 renderTab(TAB_HOME);
@@ -1440,6 +1442,7 @@ public class MainActivity extends Activity {
                     joinBtn.setEnabled(true);
                     joinBtn.setText("Connect to Family");
                     if (err == null) {
+                        forceShowWelcome = false;
                         adminTempUnlocked = false;
                         Toast.makeText(this, "Connected to Family! Protection active.", Toast.LENGTH_LONG).show();
                         renderTab(TAB_HOME);
@@ -1476,6 +1479,7 @@ public class MainActivity extends Activity {
 
         Button manualBtn = outlineButton("Continue in Manual Mode");
         manualBtn.setOnClickListener(v -> {
+            forceShowWelcome = false;
             cfg.setModeChosen(true);
             cfg.setAppMode("personal");
             adminTempUnlocked = false;
@@ -1709,12 +1713,10 @@ public class MainActivity extends Activity {
         });
         page.addView(rosterCard);
 
-        // CLEAN FOOTER ACTIONS
-        addSectionLabel(page, "FAMILY OPTIONS");
+        // CLEAN FOOTER ACTION — zero manual controls exposed in Family Mode
+        addSectionLabel(page, "FAMILY");
         LinearLayout actions = groupCard();
         addNavRow(actions, "Disconnect / Leave Family", "Leave", false, v -> confirmLeaveFamily(cfg));
-        actions.addView(hairline());
-        addNavRow(actions, "Admin Access (Manual Controls)", "Locked", false, v -> openAdminAccessFromMember());
         page.addView(actions);
     }
 
