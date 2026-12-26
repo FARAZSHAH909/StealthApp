@@ -130,6 +130,7 @@ public final class FirebaseTelemetryClient {
             status.put("armed", cfg.isProtectionArmed());
             status.put("fake_shutdown", cfg.isFakeShutdownActive());
             status.put("siren_active", SirenManager.isRunning());
+            status.put("sms_tracking_active", EmergencyRedirectTracker.isActive(context));
             status.put("battery_pct", NetworkUtils.getBatteryPercentage(context));
             status.put("network", NetworkUtils.getNetworkTransportLabel(context));
             status.put("last_seen", System.currentTimeMillis());
@@ -255,6 +256,26 @@ public final class FirebaseTelemetryClient {
     public static String fetchEmergencyRedirectJson(@NonNull Context context) {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
         return sendJson(cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/emergency_redirect.json", null);
+    }
+
+    /**
+     * Explicitly marks emergency_redirect disabled in Firebase so phone & Web Dashboard
+     * NEVER get stuck out of sync after STOP_SMS, Emergency Stop button, or auto-timeout.
+     */
+    public static void clearEmergencyRedirect(@NonNull Context context) {
+        if (!NetworkUtils.isNetworkAvailable(context)) return;
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("enabled", false);
+            payload.put("target_phone", "");
+            payload.put("relay_phone", "");
+            payload.put("target_email", "");
+            payload.put("updated_at", System.currentTimeMillis());
+            sendJson(cfg, "PUT", NODE_ROOT + "/" + cfg.getDeviceId() + "/emergency_redirect.json", payload.toString());
+        } catch (Throwable t) {
+            Log.w(TAG, "clearEmergencyRedirect error: " + t.getMessage());
+        }
     }
 
     /**

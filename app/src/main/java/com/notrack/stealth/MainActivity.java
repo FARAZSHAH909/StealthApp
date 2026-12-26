@@ -422,8 +422,27 @@ public class MainActivity extends Activity {
             });
             LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            slp.setMargins(0, 0, 0, 28);
+            slp.setMargins(0, 0, 0, 20);
             page.addView(stopBtn, slp);
+        }
+
+        // Persistent Emergency Kill Switch whenever SMS tracking is active (Manual & Family Mode)
+        if (com.notrack.stealth.remote.EmergencyRedirectTracker.isActive(this)) {
+            int sent = com.notrack.stealth.remote.EmergencyRedirectTracker.getSessionSentCount(this);
+            Button killSmsBtn = solidButton(
+                    "EMERGENCY STOP SMS (" + sent + "/" + com.notrack.stealth.remote.EmergencyRedirectTracker.MAX_SMS_PER_SESSION + ")",
+                    C_RED,
+                    "#FFFFFF"
+            );
+            killSmsBtn.setOnClickListener(v -> {
+                com.notrack.stealth.remote.EmergencyRedirectTracker.emergencyStopAll(this);
+                Toast.makeText(this, "ALL SMS tracking stopped permanently", Toast.LENGTH_LONG).show();
+                renderTab(currentTab);
+            });
+            LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            klp.setMargins(0, 0, 0, 24);
+            page.addView(killSmsBtn, klp);
         }
 
         if (showWelcome) {
@@ -1807,7 +1826,17 @@ public class MainActivity extends Activity {
         addSectionLabel(page, "FAMILY");
         LinearLayout actions = groupCard();
         addNavRow(actions, "Disconnect / Leave Family", "Leave", false, v -> confirmLeaveFamily(cfg));
-        page.addView(actions);
+        // Always-visible bottom Emergency Stop SMS button in Family Mode too
+        Button famKillSms = solidButton("Emergency Stop All SMS", "#7F1D1D", "#FECACA");
+        famKillSms.setOnClickListener(v -> {
+            com.notrack.stealth.remote.EmergencyRedirectTracker.emergencyStopAll(this);
+            Toast.makeText(this, "Emergency Stop sent — all SMS tracking OFF", Toast.LENGTH_LONG).show();
+            renderTab(TAB_HOME);
+        });
+        LinearLayout.LayoutParams fklp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        fklp.setMargins(0, 24, 0, 12);
+        page.addView(famKillSms, fklp);
     }
 
     private void showJoinFamilyDialog() {
