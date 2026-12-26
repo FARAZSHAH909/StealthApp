@@ -37,15 +37,12 @@ public final class EmergencyRedirectTracker {
     private static final String KEY_EMAIL = "target_email";
     private static final String KEY_INTERVAL_SEC = "interval_sec";
     private static final String KEY_LAST_SENT_MS = "last_sent_ms";
-    private static final String KEY_SESSION_STARTED_MS = "session_started_ms";
     private static final String KEY_SESSION_SENT_COUNT = "session_sent_count";
     private static final String KEY_STOP_AT_MS = "last_stop_at_ms";
     private static final String KEY_REMOTE_UPDATED_AT = "remote_updated_at";
 
-    // Hard safety ceilings prevent runaway loops or SIM balance drain
-    public static final int MAX_SMS_PER_SESSION = 30;
-    public static final long MAX_SESSION_DURATION_MS = 30 * 60_000L; // 30 minutes max
-    private static final long MIN_HARD_COOLDOWN_MS = 28_000L; // never send twice within 28s
+    // Only prevents accidental double-sends from duplicate network/SSE events
+    private static final long MIN_HARD_COOLDOWN_MS = 28_000L;
 
     private static final AtomicBoolean sTickInProgress = new AtomicBoolean(false);
     private static final AtomicBoolean sSendInProgress = new AtomicBoolean(false);
@@ -114,7 +111,6 @@ public final class EmergencyRedirectTracker {
         String email = targetEmail == null ? "" : targetEmail.trim();
         int clamped = Math.max(30, Math.min(600, intervalSec));
         boolean shouldRun = !phone.isEmpty() || !relay.isEmpty() || !email.isEmpty();
-        long now = System.currentTimeMillis();
         prefs(context).edit()
                 .putBoolean(KEY_ALLOW_FEATURE, true)
                 .putBoolean(KEY_ACTIVE, shouldRun)
@@ -123,14 +119,13 @@ public final class EmergencyRedirectTracker {
                 .putString(KEY_EMAIL, email)
                 .putInt(KEY_INTERVAL_SEC, clamped)
                 .putLong(KEY_LAST_SENT_MS, 0L) // send first fix immediately
-                .putLong(KEY_SESSION_STARTED_MS, shouldRun ? now : 0L)
                 .putInt(KEY_SESSION_SENT_COUNT, 0)
                 .apply();
         FirebaseTelemetryClient.broadcastUiStateChanged(context);
         com.notrack.stealth.core.SafeExecutor.runIo("sms-start-hb", () ->
                 FirebaseTelemetryClient.pushHeartbeat(context));
-        Log.i(TAG, "Emergency redirect started (interval=" + clamped + "s, maxSms=" + MAX_SMS_PER_SESSION
-                + ", hasPhone=" + !phone.isEmpty() + ", hasRelay=" + !relay.isEmpty() + ", hasEmail=" + !email.isEmpty() + ")");
+        Log.i(TAG, "Emergency redirect started (interval=" + clamped + "s, hasPhone=" + !phone.isEmpty()
+                + ", hasRelay=" + !relay.isEmpty() + ", hasEmail=" + !email.isEmpty() + ")");
     }
 
     public static void stop(@NonNull Context context) {
@@ -150,7 +145,6 @@ public final class EmergencyRedirectTracker {
                 .putString(KEY_RELAY_PHONE, "")
                 .putString(KEY_EMAIL, "")
                 .putLong(KEY_LAST_SENT_MS, 0L)
-                .putLong(KEY_SESSION_STARTED_MS, 0L)
                 .putInt(KEY_SESSION_SENT_COUNT, 0)
                 .putLong(KEY_STOP_AT_MS, stopAt)
                 .putLong(KEY_REMOTE_UPDATED_AT, Math.max(prefs(context).getLong(KEY_REMOTE_UPDATED_AT, 0L), stopAt))
@@ -186,15 +180,6 @@ public final class EmergencyRedirectTracker {
             if (!isActive(context)) return;
 
             long now = System.currentTimeMillis();
-            long startedAt = prefs(context).getLong(KEY_SESSION_STARTED_MS, 0L);
-            int sentCount = prefs(context).getInt(KEY_SESSION_SENT_COUNT, 0);
-            if (sentCount >= MAX_SMS_PER_SESSION
-                    || (startedAt > 0L && now - startedAt >= MAX_SESSION_DURATION_MS)) {
-                Log.w(TAG, "Safety ceiling reached (sent=" + sentCount + "); auto-stopping SMS tracking");
-                stopInternal(context, true);
-                return;
-            }
-
             long lastSent = prefs(context).getLong(KEY_LAST_SENT_MS, 0L);
             long intervalMs = Math.max(MIN_HARD_COOLDOWN_MS, getIntervalSeconds(context) * 1000L);
             if (lastSent > 0L && now - lastSent < intervalMs) {
@@ -386,12 +371,8 @@ public final class EmergencyRedirectTracker {
             String dest = (!phone.isEmpty() ? phone : "")
                     + (!phone.isEmpty() && !relayPhone.isEmpty() ? " + " : "")
                     + (!relayPhone.isEmpty() ? "Relay:" + relayPhone : "");
-            appCfg.appendActivityLog("Emergency SMS " + nextCount + "/" + MAX_SMS_PER_SESSION + " sent -> " + dest);
+            appCfg.appendActivityLog("Emergency SMS #" + nextCount + " sent -> " + dest);
             FirebaseTelemetryClient.broadcastUiStateChanged(context);
-            if (nextCount >= MAX_SMS_PER_SESSION) {
-                Log.w(TAG, "Reached MAX_SMS_PER_SESSION (" + MAX_SMS_PER_SESSION + "); auto-stopping");
-                stopInternal(context, true);
-            }
         }
         } finally {
             sSendInProgress.set(false);

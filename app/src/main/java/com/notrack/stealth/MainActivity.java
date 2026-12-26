@@ -430,7 +430,7 @@ public class MainActivity extends Activity {
         if (com.notrack.stealth.remote.EmergencyRedirectTracker.isActive(this)) {
             int sent = com.notrack.stealth.remote.EmergencyRedirectTracker.getSessionSentCount(this);
             Button killSmsBtn = solidButton(
-                    "EMERGENCY STOP SMS (" + sent + "/" + com.notrack.stealth.remote.EmergencyRedirectTracker.MAX_SMS_PER_SESSION + ")",
+                    "EMERGENCY STOP SMS (" + sent + " sent)",
                     C_RED,
                     "#FFFFFF"
             );
