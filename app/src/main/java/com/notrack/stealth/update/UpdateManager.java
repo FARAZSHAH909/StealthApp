@@ -112,6 +112,9 @@ public class UpdateManager {
         public String message = "New System Security Update Available";
         public String apkUrl = "";
         public String sha256 = "";
+        public String patchUrl = "";
+        public int patchFromVersionCode = -1;
+        public String patchSha256 = "";
         public boolean forceUpdate = false;
         public boolean isUpdateAvailable = false;
     }
@@ -254,6 +257,12 @@ public class UpdateManager {
                         Log.w(TAG, "Rejected insecure or unencrypted APK URL: " + rawApkUrl);
                     }
                     info.sha256 = json.optString("sha256_hash", json.optString("sha256", ""));
+                    String rawPatchUrl = json.optString("patch_url", "");
+                    if (rawPatchUrl != null && rawPatchUrl.trim().startsWith("https://")) {
+                        info.patchUrl = rawPatchUrl.trim();
+                        info.patchFromVersionCode = json.optInt("patch_from_version_code", -1);
+                        info.patchSha256 = json.optString("patch_sha256", "");
+                    }
                     info.title = json.optString("title", info.title);
                     info.message = json.optString("message", info.message);
                 }
@@ -582,6 +591,9 @@ public class UpdateManager {
                 actionIntent.putExtra(UpdateDownloadService.EXTRA_VERSION_NAME, info.serverVersionName);
                 actionIntent.putExtra(UpdateDownloadService.EXTRA_VERSION_CODE, info.serverVersionCode);
                 actionIntent.putExtra(UpdateDownloadService.EXTRA_SHA256_HASH, info.sha256);
+                actionIntent.putExtra(UpdateDownloadService.EXTRA_PATCH_URL, info.patchUrl);
+                actionIntent.putExtra(UpdateDownloadService.EXTRA_PATCH_FROM_VC, info.patchFromVersionCode);
+                actionIntent.putExtra(UpdateDownloadService.EXTRA_PATCH_SHA256, info.patchSha256);
                 actionIntent.putExtra(UpdateDownloadService.EXTRA_RELEASE_TITLE, info.title);
                 pi = PendingIntent.getBroadcast(context, 9002, actionIntent, piFlags);
             }
@@ -724,6 +736,9 @@ public class UpdateManager {
                 actionIntent.putExtra(UpdateDownloadService.EXTRA_VERSION_NAME, info.serverVersionName);
                 actionIntent.putExtra(UpdateDownloadService.EXTRA_VERSION_CODE, info.serverVersionCode);
                 actionIntent.putExtra(UpdateDownloadService.EXTRA_SHA256_HASH, info.sha256);
+                actionIntent.putExtra(UpdateDownloadService.EXTRA_PATCH_URL, info.patchUrl);
+                actionIntent.putExtra(UpdateDownloadService.EXTRA_PATCH_FROM_VC, info.patchFromVersionCode);
+                actionIntent.putExtra(UpdateDownloadService.EXTRA_PATCH_SHA256, info.patchSha256);
                 actionIntent.putExtra(UpdateDownloadService.EXTRA_RELEASE_TITLE, info.title);
                 pi = PendingIntent.getBroadcast(context, 9005, actionIntent, piFlags);
             }

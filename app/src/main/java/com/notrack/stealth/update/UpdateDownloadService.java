@@ -55,6 +55,9 @@ public class UpdateDownloadService extends Service {
     public static final String EXTRA_VERSION_CODE = "extra_version_code";
     public static final String EXTRA_RELEASE_TITLE = "extra_release_title";
     public static final String EXTRA_SHA256_HASH = "extra_sha256_hash";
+    public static final String EXTRA_PATCH_URL = "extra_patch_url";
+    public static final String EXTRA_PATCH_FROM_VC = "extra_patch_from_vc";
+    public static final String EXTRA_PATCH_SHA256 = "extra_patch_sha256";
 
     public static final String CHANNEL_ID = "stealth_update_download_v2";
     public static final int NOTIF_PROGRESS_ID = 8801;
@@ -73,6 +76,19 @@ public class UpdateDownloadService extends Service {
     }
 
     public static void startDownload(Context context, String apkUrl, String versionName, int versionCode, String title, String sha256) {
+        startDownload(context, apkUrl, versionName, versionCode, title, sha256, null, -1, null);
+    }
+
+    public static void startDownload(
+            Context context,
+            String apkUrl,
+            String versionName,
+            int versionCode,
+            String title,
+            String sha256,
+            String patchUrl,
+            int patchFromVc,
+            String patchSha256) {
         if (context == null || apkUrl == null || apkUrl.isEmpty()) return;
         if (!apkUrl.startsWith("https://")) {
             Log.e(TAG, "Security policy violation: Insecure non-HTTPS APK download URL rejected: " + apkUrl);
@@ -86,6 +102,13 @@ public class UpdateDownloadService extends Service {
         intent.putExtra(EXTRA_RELEASE_TITLE, title);
         if (sha256 != null && !sha256.trim().isEmpty()) {
             intent.putExtra(EXTRA_SHA256_HASH, sha256.trim());
+        }
+        if (patchUrl != null && patchUrl.trim().startsWith("https://")) {
+            intent.putExtra(EXTRA_PATCH_URL, patchUrl.trim());
+            intent.putExtra(EXTRA_PATCH_FROM_VC, patchFromVc);
+            if (patchSha256 != null && !patchSha256.trim().isEmpty()) {
+                intent.putExtra(EXTRA_PATCH_SHA256, patchSha256.trim());
+            }
         }
 
         try {
@@ -116,6 +139,9 @@ public class UpdateDownloadService extends Service {
             int versionCode = intent.getIntExtra(EXTRA_VERSION_CODE, 1);
             String title = intent.getStringExtra(EXTRA_RELEASE_TITLE);
             String sha256 = intent.getStringExtra(EXTRA_SHA256_HASH);
+            String patchUrl = intent.getStringExtra(EXTRA_PATCH_URL);
+            int patchFromVc = intent.getIntExtra(EXTRA_PATCH_FROM_VC, -1);
+            String patchSha256 = intent.getStringExtra(EXTRA_PATCH_SHA256);
 
             if (versionName == null || versionName.isEmpty()) {
                 versionName = "Latest";
@@ -131,8 +157,17 @@ public class UpdateDownloadService extends Service {
                 final int finalVersionCode = versionCode;
                 final String finalTitle = title;
                 final String finalSha256 = sha256;
+                final String finalPatchUrl = patchUrl;
+                final int finalPatchFromVc = patchFromVc;
+                final String finalPatchSha256 = patchSha256;
 
-                DOWNLOAD_EXECUTOR.execute(() -> executeResumableDownload(finalApkUrl, finalVersionName, finalVersionCode, finalTitle, finalSha256));
+                DOWNLOAD_EXECUTOR.execute(() -> {
+                    if (tryApplyDeltaPatch(finalPatchUrl, finalPatchFromVc, finalPatchSha256, finalVersionName, finalVersionCode, finalSha256)) {
+                        mIsDownloading = false;
+                        return;
+                    }
+                    executeResumableDownload(finalApkUrl, finalVersionName, finalVersionCode, finalTitle, finalSha256);
+                });
             }
         }
         return START_NOT_STICKY;
@@ -168,6 +203,131 @@ public class UpdateDownloadService extends Service {
             startForeground(NOTIF_PROGRESS_ID, mProgressBuilder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
         } else {
             startForeground(NOTIF_PROGRESS_ID, mProgressBuilder.build());
+        }
+    }
+
+    /**
+     * Attempts a fast, bandwidth-saving BSDIFF40 delta patch update from the installed APK.
+     * Falls back seamlessly to full APK download if any check fails.
+     */
+    private boolean tryApplyDeltaPatch(
+            String patchUrl,
+            int patchFromVc,
+            String patchSha256,
+            String versionName,
+            int expectedVersionCode,
+            String expectedApkSha256) {
+        if (patchUrl == null || !patchUrl.startsWith("https://") || patchFromVc <= 0) {
+            return false;
+        }
+        int installedVc;
+        try {
+            PackageInfo cur = getPackageManager().getPackageInfo(getPackageName(), 0);
+            installedVc = cur.versionCode;
+        } catch (Exception e) {
+            return false;
+        }
+        if (installedVc != patchFromVc) {
+            Log.i(TAG, "Skipping delta patch: installed v" + installedVc + " != patch base v" + patchFromVc);
+            return false;
+        }
+
+        File dir = UpdateManager.getUpdateDirectory(this);
+        File patchFile = new File(dir, "update.patch");
+        File finalApk = new File(dir, "update.apk");
+        File oldApk = new File(getApplicationInfo().sourceDir);
+        if (!oldApk.exists()) return false;
+
+        HttpURLConnection conn = null;
+        try {
+            if (patchFile.exists()) patchFile.delete();
+            updateProgressNotification(versionName + " (Delta Patch)", 0, 0, -1);
+
+            URL url = new URL(patchUrl);
+            int hops = 0;
+            while (hops < 8) {
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile)");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(true);
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc != null && !loc.isEmpty()) {
+                        url = new URL(loc);
+                        conn.disconnect();
+                        hops++;
+                        continue;
+                    }
+                }
+                if (code != 200) return false;
+                break;
+            }
+
+            long total = conn.getContentLengthLong();
+            long got = 0;
+            try (InputStream in = new BufferedInputStream(conn.getInputStream(), BUFFER_SIZE);
+                 OutputStream out = new BufferedOutputStream(new FileOutputStream(patchFile), BUFFER_SIZE)) {
+                byte[] buf = new byte[BUFFER_SIZE];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                    got += n;
+                    int pct = total > 0 ? (int) ((got * 100) / total) : -1;
+                    updateProgressNotification(versionName + " (Patch)", pct, got, total);
+                }
+                out.flush();
+            }
+
+            if (patchSha256 != null && !patchSha256.trim().isEmpty()) {
+                String actualPatchSha = calculateSha256(patchFile);
+                if (actualPatchSha == null || !actualPatchSha.equalsIgnoreCase(patchSha256.trim())) {
+                    Log.w(TAG, "Delta patch SHA-256 mismatch — falling back to full APK");
+                    patchFile.delete();
+                    return false;
+                }
+            }
+
+            if (finalApk.exists()) finalApk.delete();
+            if (!BsPatchHelper.applyPatch(oldApk, patchFile, finalApk)) {
+                patchFile.delete();
+                return false;
+            }
+            patchFile.delete();
+
+            // Full supply-chain integrity verification on reconstructed APK
+            PackageInfo pkgInfo = getPackageManager().getPackageArchiveInfo(finalApk.getAbsolutePath(), PackageManager.GET_ACTIVITIES);
+            if (pkgInfo == null || !getPackageName().equals(pkgInfo.packageName)
+                    || (expectedVersionCode > 0 && pkgInfo.versionCode != expectedVersionCode)) {
+                Log.w(TAG, "Patched APK metadata check failed — falling back to full APK");
+                finalApk.delete();
+                return false;
+            }
+            if (expectedApkSha256 != null && !expectedApkSha256.trim().isEmpty()) {
+                String actualApkSha = calculateSha256(finalApk);
+                if (actualApkSha == null || !actualApkSha.equalsIgnoreCase(expectedApkSha256.trim())) {
+                    Log.w(TAG, "Patched APK SHA-256 mismatch — falling back to full APK");
+                    finalApk.delete();
+                    return false;
+                }
+            }
+            finalApk.setReadable(true, false);
+            Log.i(TAG, "Delta patch verified & reconstructed full APK v" + versionName + " (" + finalApk.length() + " bytes)");
+            try {
+                com.notrack.stealth.config.AntiTheftConfig.getInstance(this)
+                        .appendActivityLog("Delta patch applied (" + (got / 1024) + " KB saved bandwidth)");
+            } catch (Throwable ignored) {
+            }
+            onDownloadSuccess(finalApk, versionName);
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "tryApplyDeltaPatch failed, falling back to full APK: " + t.getMessage());
+            if (patchFile.exists()) patchFile.delete();
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 

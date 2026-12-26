@@ -86,6 +86,7 @@ dependencies {
     implementation libs.security.crypto
     implementation libs.android.mail
     implementation libs.android.activation
+    implementation 'org.apache.commons:commons-compress:1.26.2'
 
     testImplementation libs.junit
     testImplementation 'org.json:json:20240303'

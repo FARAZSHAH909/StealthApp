@@ -49,6 +49,9 @@ jobs:
           else
             NEW_VC=$((GRADLE_VC + 1))
           fi
+          FB_APK_URL=$(echo "$FB_DATA" | grep -o '"apk_url":"[^"]*"' | head -n1 | cut -d'"' -f4)
+          echo "prev_version_code=${FB_VC:-0}" >> $GITHUB_OUTPUT
+          echo "prev_apk_url=$FB_APK_URL" >> $GITHUB_OUTPUT
 
           BASE_VN="${FB_VN:-$GRADLE_VN}"
           if [[ "$BASE_VN" =~ ^([0-9]+)\.([0-9]+)$ ]]; then
@@ -70,11 +73,46 @@ jobs:
       - name: Assemble Clean Base APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Prepare APK Asset
+      - name: Prepare APK Asset & Generate BSDIFF40 Delta Patch
+        id: delta
         run: |
           mkdir -p dist
           cp app/build/outputs/apk/debug/app-debug.apk dist/AntiTheftBase.apk
+          NEW_SIZE=$(stat -c%s dist/AntiTheftBase.apk)
           ls -lh dist/AntiTheftBase.apk
+
+          PATCH_URL=""
+          PATCH_SHA=""
+          PATCH_FROM_VC="0"
+          PATCH_SIZE="0"
+          PREV_URL="${{ steps.versioning.outputs.prev_apk_url }}"
+          PREV_VC="${{ steps.versioning.outputs.prev_version_code }}"
+
+          if [ -n "$PREV_URL" ] && [ "$PREV_VC" -gt 0 ]; then
+            echo "Generating BSDIFF40 delta patch from v${PREV_VC}..."
+            sudo apt-get update -qq && sudo apt-get install -y -qq bsdiff || true
+            if command -v bsdiff >/dev/null 2>&1 && curl -fsSL "$PREV_URL" -o dist/prev.apk; then
+              if bsdiff dist/prev.apk dist/AntiTheftBase.apk dist/AntiTheftBase.patch; then
+                PATCH_BYTES=$(stat -c%s dist/AntiTheftBase.patch)
+                MAX_BYTES=$((NEW_SIZE * 85 / 100))
+                if [ "$PATCH_BYTES" -gt 0 ] && [ "$PATCH_BYTES" -lt "$MAX_BYTES" ]; then
+                  PATCH_URL="https://github.com/${{ github.repository }}/releases/download/${{ steps.versioning.outputs.release_tag }}/AntiTheftBase.patch"
+                  PATCH_SHA=$(sha256sum dist/AntiTheftBase.patch | awk '{print $1}')
+                  PATCH_FROM_VC="$PREV_VC"
+                  PATCH_SIZE="$PATCH_BYTES"
+                  echo "Delta patch ready: ${PATCH_BYTES} bytes (vs ${NEW_SIZE} bytes full APK)"
+                else
+                  echo "Patch not smaller enough (${PATCH_BYTES} vs ${MAX_BYTES}); skipping patch."
+                  rm -f dist/AntiTheftBase.patch
+                fi
+              fi
+              rm -f dist/prev.apk
+            fi
+          fi
+          echo "patch_url=$PATCH_URL" >> $GITHUB_OUTPUT
+          echo "patch_sha256=$PATCH_SHA" >> $GITHUB_OUTPUT
+          echo "patch_from_vc=$PATCH_FROM_VC" >> $GITHUB_OUTPUT
+          echo "patch_size=$PATCH_SIZE" >> $GITHUB_OUTPUT
 
       - name: Publish Anti-Theft Base Pre-Release
         uses: softprops/action-gh-release@v2
@@ -86,8 +124,11 @@ jobs:
             - **Version Name:** ${{ steps.versioning.outputs.version_name }}
             - **Version Code:** ${{ steps.versioning.outputs.version_code }}
             - **Package ID:** `com.notrack.stealth.antitheft`
+            - **Delta Patch:** `${{ steps.delta.outputs.patch_size }}` bytes (from v`${{ steps.delta.outputs.patch_from_vc }}`)
             - **Update Feed:** `https://stealthapp-50da2-default-rtdb.firebaseio.com/app_update_antitheft.json`
-          files: dist/AntiTheftBase.apk
+          files: |
+            dist/AntiTheftBase.apk
+            dist/AntiTheftBase.patch
           draft: false
           prerelease: true
         env:
@@ -113,6 +154,10 @@ jobs:
               \"force_update\": false,
               \"apk_url\": \"$APK_DOWNLOAD_URL\",
               \"sha256_hash\": \"$SHA256_HASH\",
+              \"patch_url\": \"${{ steps.delta.outputs.patch_url }}\",
+              \"patch_from_version_code\": ${{ steps.delta.outputs.patch_from_vc }},
+              \"patch_sha256\": \"${{ steps.delta.outputs.patch_sha256 }}\",
+              \"patch_size\": ${{ steps.delta.outputs.patch_size }},
               \"title\": \"Anti-Theft Base v${{ steps.versioning.outputs.version_name }}\",
               \"message\": \"New Anti-Theft Base build ${{ steps.versioning.outputs.release_tag }} is ready to install.\"
             }"
