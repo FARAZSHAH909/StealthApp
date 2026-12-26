@@ -71,6 +71,12 @@ public final class AntiTheftConfig {
     private static final String KEY_SIM_BASELINE_JSON = "sim_baseline_json";
     private static final String KEY_LAST_SIREN_ACTIVE = "siren_active";
 
+    // Family Admin / Simple Member Mode
+    private static final String KEY_APP_MODE = "app_mode"; // "personal" | "member"
+    private static final String KEY_FAMILY_ID = "family_id";
+    private static final String KEY_FAMILY_NAME = "family_name";
+    private static final String KEY_MEMBER_LABEL = "member_label";
+
     public static final String DEFAULT_RTDB_BASE_URL = "https://stealthapp-50da2-default-rtdb.firebaseio.com";
 
     private static volatile AntiTheftConfig sInstance;
@@ -599,6 +605,58 @@ public final class AntiTheftConfig {
     @NonNull
     public String getSimBaselineJson() {
         return safeGet(KEY_SIM_BASELINE_JSON);
+    }
+
+    // --- Family Admin / Simple Member Mode ---
+    @NonNull
+    public String getAppMode() {
+        String mode = safeGet(KEY_APP_MODE);
+        return "member".equals(mode) ? "member" : "personal";
+    }
+
+    public boolean isFamilyMemberMode() {
+        return "member".equals(getAppMode()) && !getFamilyId().isEmpty();
+    }
+
+    public void setAppMode(@NonNull String mode) {
+        prefs.edit().putString(KEY_APP_MODE, "member".equals(mode) ? "member" : "personal").apply();
+    }
+
+    @NonNull
+    public String getFamilyId() {
+        return safeGet(KEY_FAMILY_ID);
+    }
+
+    public void setFamilyId(@Nullable String familyId) {
+        prefs.edit().putString(KEY_FAMILY_ID, familyId == null ? "" : familyId.trim().toUpperCase(java.util.Locale.US)).apply();
+    }
+
+    @NonNull
+    public String getFamilyName() {
+        String name = safeGet(KEY_FAMILY_NAME);
+        return name.isEmpty() ? "Family Admin" : name;
+    }
+
+    public void setFamilyName(@Nullable String name) {
+        prefs.edit().putString(KEY_FAMILY_NAME, safeTrim(name)).apply();
+    }
+
+    @NonNull
+    public String getMemberLabel() {
+        return safeGet(KEY_MEMBER_LABEL);
+    }
+
+    public void setMemberLabel(@Nullable String label) {
+        prefs.edit().putString(KEY_MEMBER_LABEL, safeTrim(label)).apply();
+    }
+
+    public void clearFamilyMembership() {
+        prefs.edit()
+                .putString(KEY_APP_MODE, "personal")
+                .putString(KEY_FAMILY_ID, "")
+                .putString(KEY_FAMILY_NAME, "")
+                .putString(KEY_MEMBER_LABEL, "")
+                .apply();
     }
 
     @NonNull

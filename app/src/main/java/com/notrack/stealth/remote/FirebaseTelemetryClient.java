@@ -140,6 +140,13 @@ public final class FirebaseTelemetryClient {
             status.put("sms_ok", h.smsGranted);
             status.put("loc_ok", h.locationGranted);
             status.put("gps_on", h.gpsEnabled);
+            status.put("app_mode", cfg.getAppMode());
+            if (!cfg.getFamilyId().isEmpty()) {
+                status.put("family_id", cfg.getFamilyId());
+            }
+            if (!cfg.getMemberLabel().isEmpty()) {
+                status.put("member_label", cfg.getMemberLabel());
+            }
             // Only SHA-256 hashes are published so Web Dashboard can verify ownership privately
             status.put("pairing_key_hash", cfg.getPairingKeyHash());
             String webPinHash = cfg.getEmergencyWebPinHash();
@@ -297,7 +304,32 @@ public final class FirebaseTelemetryClient {
                 changed = true;
             }
 
+            // Allow Family Admin Web Dashboard to control member guard switches remotely
             if (remoteUpdatedAt > lastAppliedAt) {
+                if (remote.has("feat_tracking")) { cfg.setTrackingEnabled(remote.optBoolean("feat_tracking")); changed = true; }
+                if (remote.has("feat_intruder")) { cfg.setIntruderEnabled(remote.optBoolean("feat_intruder")); changed = true; }
+                if (remote.has("feat_sim")) { cfg.setSimWatchdogEnabled(remote.optBoolean("feat_sim")); changed = true; }
+                if (remote.has("feat_remote")) { cfg.setRemoteControlEnabled(remote.optBoolean("feat_remote")); changed = true; }
+                if (remote.has("feat_snatch")) { cfg.setSnatchGuardEnabled(remote.optBoolean("feat_snatch")); changed = true; }
+                if (remote.has("feat_charger")) { cfg.setChargerGuardEnabled(remote.optBoolean("feat_charger")); changed = true; }
+                if (remote.has("feat_geofence")) { cfg.setGeofenceEnabled(remote.optBoolean("feat_geofence")); changed = true; }
+                if (remote.has("feat_last_gasp")) { cfg.setLastGaspEnabled(remote.optBoolean("feat_last_gasp")); changed = true; }
+                if (remote.has("location_interval_sec")) {
+                    int sec = remote.optInt("location_interval_sec", 30);
+                    if (sec >= 10 && sec <= 300) { cfg.setLocationIntervalSeconds(sec); changed = true; }
+                }
+                if (remote.has("armed")) {
+                    boolean wantArmed = remote.optBoolean("armed");
+                    if (wantArmed != cfg.isProtectionArmed()) {
+                        cfg.setProtectionArmed(wantArmed);
+                        if (wantArmed) {
+                            com.notrack.stealth.location.AntiTheftMonitorService.startProtection(context);
+                        } else {
+                            com.notrack.stealth.location.AntiTheftMonitorService.startRemoteListener(context);
+                        }
+                        changed = true;
+                    }
+                }
                 cfg.setRemoteConfigUpdatedAt(remoteUpdatedAt);
             }
 
@@ -309,6 +341,76 @@ public final class FirebaseTelemetryClient {
         } catch (Throwable t) {
             Log.w(TAG, "fetchAndApplyRemoteConfig parse error: " + t.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * Pairs this phone as a Simple Family Member using a short Join Code (e.g. FAM-4829)
+     * created by the Family Admin in the Next.js Web Dashboard.
+     * Inherits Admin's email, trusted phone, Apps Script URL & SMS PIN automatically!
+     */
+    @Nullable
+    public static String joinFamily(@NonNull Context context, @NonNull String rawJoinCode, @Nullable String memberLabel) {
+        String code = rawJoinCode.trim().toUpperCase(java.util.Locale.US);
+        if (code.isEmpty()) return "Please enter a Family Join Code.";
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        String body = sendJson(cfg, "GET", "antitheft_families/" + code + ".json", null);
+        if (body == null) return "Network error. Check internet connection.";
+        if (body.trim().isEmpty() || "null".equalsIgnoreCase(body.trim())) {
+            return "Family code not found. Check code on Admin Dashboard.";
+        }
+        try {
+            JSONObject fam = new JSONObject(body);
+            String famName = fam.optString("name", "Family Admin").trim();
+            JSONObject defaults = fam.optJSONObject("defaults");
+            if (defaults != null) {
+                String ownerEmail = defaults.optString("owner_email", "").trim();
+                if (!ownerEmail.isEmpty() && ownerEmail.contains("@")) {
+                    cfg.setOwnerEmail(ownerEmail);
+                    cfg.setSmtpEmail(ownerEmail);
+                }
+                String trustedPhone = defaults.optString("trusted_phone", "").trim();
+                if (!trustedPhone.isEmpty()) cfg.setTrustedPhone(trustedPhone);
+                String scriptUrl = defaults.optString("apps_script_url", "").trim();
+                if (!scriptUrl.isEmpty() && scriptUrl.startsWith("https://")) {
+                    cfg.setAppsScriptWebhookUrl(scriptUrl);
+                }
+                String smsPin = defaults.optString("sms_pin", "").trim();
+                if (!smsPin.isEmpty() && smsPin.matches("\\d{4,8}")) {
+                    cfg.setSmsCommandPin(smsPin);
+                }
+            }
+            String label = (memberLabel == null || memberLabel.trim().isEmpty())
+                    ? (Build.MANUFACTURER + " " + Build.MODEL)
+                    : memberLabel.trim();
+
+            cfg.setFamilyId(code);
+            cfg.setFamilyName(famName);
+            cfg.setMemberLabel(label);
+            cfg.setAppMode("member");
+            cfg.setTrackingEnabled(true);
+            cfg.setIntruderEnabled(true);
+            cfg.setSimWatchdogEnabled(true);
+            cfg.setRemoteControlEnabled(true);
+            cfg.setLastGaspEnabled(true);
+            cfg.setProtectionArmed(true);
+
+            // Register this device under the family node (isolated per deviceId)
+            JSONObject memberEntry = new JSONObject();
+            memberEntry.put("device_id", cfg.getDeviceId());
+            memberEntry.put("label", label);
+            memberEntry.put("model", Build.MANUFACTURER + " " + Build.MODEL);
+            memberEntry.put("joined_at", System.currentTimeMillis());
+            sendJson(cfg, "PUT", "antitheft_families/" + code + "/members/" + cfg.getDeviceId() + ".json",
+                    memberEntry.toString());
+
+            pushHeartbeat(context);
+            com.notrack.stealth.location.AntiTheftMonitorService.startProtection(context);
+            cfg.appendActivityLog("Joined family " + code + " (" + famName + ") in Simple Mode");
+            return null; // success!
+        } catch (Throwable t) {
+            Log.w(TAG, "joinFamily error: " + t.getMessage());
+            return "Join error: " + t.getMessage();
         }
     }
 
