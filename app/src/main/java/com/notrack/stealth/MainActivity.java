@@ -191,7 +191,7 @@ public class MainActivity extends Activity {
         }
         renderTab(TAB_HOME);
         DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
-        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, false);
+        AntiTheftMonitorService.resetHealthAlertStateAndRefresh(this);
         UpdateManager.checkForUpdateAsync(this);
     }
 
@@ -1146,8 +1146,9 @@ public class MainActivity extends Activity {
 
         // Preserve all Device Owner locks & settings untouched!
         SirenManager.stopSiren(this);
-        AntiTheftMonitorService.stopProtection(this);
-        AntiTheftWatchdogWorker.cancel(this);
+        AntiTheftMonitorService.startRemoteListener(this);
+        AntiTheftWatchdogWorker.schedulePeriodic(this);
+        AntiTheftMonitorService.resetHealthAlertStateAndRefresh(this);
 
         // Only remove Device Admin when NOT Device Owner (preserve Device Owner strictly)
         try {
@@ -1192,7 +1193,7 @@ public class MainActivity extends Activity {
             return;
         }
 
-        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this);
+        AntiTheftMonitorService.resetHealthAlertStateAndRefresh(this);
         Toast.makeText(this, "Guards off (Notifications & Device Owner kept)", Toast.LENGTH_SHORT).show();
         renderTab(TAB_SETTINGS);
     }
@@ -1646,7 +1647,9 @@ public class MainActivity extends Activity {
             } catch (Throwable ignored) {
             }
         }
-        AntiTheftMonitorService.checkAndNotifyPermissionHealth(app, true);
+        // Keep lightweight listener alive after reset so health alerts & observers never die!
+        AntiTheftMonitorService.startRemoteListener(app);
+        AntiTheftMonitorService.resetHealthAlertStateAndRefresh(app);
         if (!silentBackground) {
             cfg.appendActivityLog("Family disconnected: guards & perms reset (Notifications & Device Owner kept)");
         }

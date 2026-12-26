@@ -48,7 +48,7 @@ public class AntiTheftMonitorService extends Service {
 
     private static final String TAG = "AntiTheftMonitorService";
     private static final String CHANNEL_ID = "antitheft_guard_channel_v1";
-    public static final String ALERT_CHANNEL_ID = "antitheft_health_alerts_v3";
+    public static final String ALERT_CHANNEL_ID = "antitheft_health_alerts_v4";
     public static final int HEALTH_ALERT_NOTIFICATION_ID = 7099;
     private static final int NOTIFICATION_ID = 7001;
 
@@ -204,6 +204,7 @@ public class AntiTheftMonitorService extends Service {
         com.notrack.stealth.remote.DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
         registerDynamicReceivers();
         sIsRunning = true;
+        resetHealthAlertStateAndRefresh(this);
     }
 
     @Override
@@ -333,6 +334,17 @@ public class AntiTheftMonitorService extends Service {
 
     private static volatile String lastMissingSignature = "";
 
+    /**
+     * Clears cached alert signature, re-verifies channel, and posts a fresh heads-up
+     * alert immediately — guarantees alerts work after ANY reset, logout, or re-login
+     * without manually toggling Android Notifications OFF/ON.
+     */
+    public static void resetHealthAlertStateAndRefresh(@NonNull Context ctx) {
+        lastMissingSignature = "";
+        ensureAlertChannel(ctx.getApplicationContext());
+        checkAndNotifyPermissionHealth(ctx.getApplicationContext(), true);
+    }
+
     public static void ensureAlertChannel(@NonNull Context ctx) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -347,6 +359,15 @@ public class AntiTheftMonitorService extends Service {
                 alertChannel.setDescription("Urgent alerts when SMS, Location, GPS, or Notifications are disabled");
                 alertChannel.setShowBadge(true);
                 alertChannel.enableVibration(true);
+                alertChannel.enableLights(true);
+                alertChannel.setBypassDnd(true);
+                alertChannel.setSound(
+                        android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
+                        new android.media.AudioAttributes.Builder()
+                                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                                .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                );
                 alertChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(alertChannel);
                 // Force fresh health alert evaluation after creating/upgrading the channel
