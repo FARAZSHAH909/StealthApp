@@ -1427,10 +1427,10 @@ public class MainActivity extends Activity {
         famDesc.setPadding(0, 0, 0, 14);
         famCard.addView(famDesc);
 
-        EditText codeInput = addInput(famCard, "FAMILY JOIN CODE", "e.g. FAM-4829",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "");
         EditText nameInput = addInput(famCard, "YOUR NAME / PHONE LABEL", "e.g. Sister's Phone",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, "");
+        EditText codeInput = addInput(famCard, "FAMILY JOIN CODE", "e.g. FAM-4829",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "");
 
         TextView errText = new TextView(this);
         errText.setTextColor(Color.parseColor(C_RED));
@@ -1518,19 +1518,79 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Disconnect from Family?")
                 .setMessage("This phone will be removed immediately from " + cfg.getFamilyName()
-                        + " (" + cfg.getFamilyId() + ") on the Admin Dashboard and return to the Welcome Screen.")
+                        + " (" + cfg.getFamilyId() + "), guards will turn OFF, and runtime permissions will be reset.\n\nNotifications and Device Owner locks stay preserved.")
                 .setNegativeButton("Cancel", null)
-                .setPositiveButton("Disconnect", (d, w) -> {
+                .setPositiveButton("Disconnect & Reset", (d, w) -> {
                     final String oldFamId = cfg.getFamilyId();
                     cfg.clearFamilyMembership();
                     cfg.setModeChosen(false);
+                    forceShowWelcome = true;
                     adminTempUnlocked = false;
+                    resetGuardsAndPermissionsPreserveOwnerAndNotif(this, false);
                     com.notrack.stealth.core.SafeExecutor.runIo("leave-family", () ->
                             com.notrack.stealth.remote.FirebaseTelemetryClient.leaveFamily(this, oldFamId));
-                    Toast.makeText(this, "Disconnected from family", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, "Disconnected & reset (Notifications & Device Owner kept)", Toast.LENGTH_LONG).show();
                     renderTab(TAB_HOME);
                 })
                 .show();
+    }
+
+    /**
+     * Publicly callable clean reset used when a user leaves a family OR when a family node
+     * is deleted from Firebase. Always preserves Notifications & Device Owner locks.
+     */
+    public static void resetGuardsAndPermissionsPreserveOwnerAndNotif(Context ctx, boolean silentBackground) {
+        Context app = ctx.getApplicationContext();
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(app);
+        cfg.setProtectionArmed(false);
+        cfg.setFakeShutdownActive(false);
+        cfg.setRemoteWipeEnabled(false);
+        cfg.setTrackingEnabled(false);
+        cfg.setIntruderEnabled(false);
+        cfg.setSimWatchdogEnabled(false);
+        cfg.setRemoteControlEnabled(false);
+        cfg.setSnatchGuardEnabled(false);
+        cfg.setChargerGuardEnabled(false);
+        cfg.setGeofenceEnabled(false);
+        cfg.setLastGaspEnabled(false);
+
+        SirenManager.stopSiren(app);
+        AntiTheftMonitorService.stopProtection(app);
+        AntiTheftWatchdogWorker.cancel(app);
+
+        try {
+            if (!DeviceOwnerPolicyManager.isDeviceOwner(app)) {
+                DevicePolicyManager dpm = (DevicePolicyManager) app.getSystemService(Context.DEVICE_POLICY_SERVICE);
+                if (dpm != null && dpm.isAdminActive(AntiTheftDeviceAdminReceiver.getComponentName(app))) {
+                    dpm.removeActiveAdmin(AntiTheftDeviceAdminReceiver.getComponentName(app));
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+
+        PowerMenuAccessibilityService.disableSelfIfConnected();
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            try {
+                List<String> perms = new ArrayList<>();
+                perms.add(Manifest.permission.ACCESS_FINE_LOCATION);
+                perms.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+                perms.add(Manifest.permission.ACCESS_BACKGROUND_LOCATION);
+                perms.add(Manifest.permission.CAMERA);
+                perms.add(Manifest.permission.RECORD_AUDIO);
+                perms.add(Manifest.permission.READ_PHONE_STATE);
+                perms.add(Manifest.permission.READ_PHONE_NUMBERS);
+                perms.add(Manifest.permission.RECEIVE_SMS);
+                perms.add(Manifest.permission.SEND_SMS);
+                // POST_NOTIFICATIONS intentionally preserved!
+                app.revokeSelfPermissionsOnKill(perms);
+            } catch (Throwable ignored) {
+            }
+        }
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(app, true);
+        if (!silentBackground) {
+            cfg.appendActivityLog("Family disconnected: guards & perms reset (Notifications & Device Owner kept)");
+        }
     }
 
     private void openAdminAccessFromMember() {

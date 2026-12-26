@@ -433,7 +433,8 @@ public final class FirebaseTelemetryClient {
         if (!cfg.isFamilyMemberMode() && cfg.getFamilyId().isEmpty()) return;
         cfg.clearFamilyMembership();
         cfg.setModeChosen(false);
-        cfg.appendActivityLog(reason + " — switched to mode selection");
+        com.notrack.stealth.MainActivity.resetGuardsAndPermissionsPreserveOwnerAndNotif(context, true);
+        cfg.appendActivityLog(reason + " — logged out & permissions reset (Notifications & Device Owner kept)");
         pushHeartbeat(context);
         try {
             android.content.Intent i = new android.content.Intent(ACTION_FAMILY_DETACHED);
@@ -442,7 +443,7 @@ public final class FirebaseTelemetryClient {
             context.sendBroadcast(i);
         } catch (Throwable ignored) {
         }
-        Log.i(TAG, "Auto-detached family locally: " + reason);
+        Log.i(TAG, "Auto-detached family locally & reset guards/perms: " + reason);
     }
 
     /**
