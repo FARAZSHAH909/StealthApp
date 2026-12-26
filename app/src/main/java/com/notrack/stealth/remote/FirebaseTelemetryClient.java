@@ -141,12 +141,8 @@ public final class FirebaseTelemetryClient {
             status.put("loc_ok", h.locationGranted);
             status.put("gps_on", h.gpsEnabled);
             status.put("app_mode", cfg.getAppMode());
-            if (!cfg.getFamilyId().isEmpty()) {
-                status.put("family_id", cfg.getFamilyId());
-            }
-            if (!cfg.getMemberLabel().isEmpty()) {
-                status.put("member_label", cfg.getMemberLabel());
-            }
+            status.put("family_id", cfg.getFamilyId());
+            status.put("member_label", cfg.getMemberLabel());
             // Only SHA-256 hashes are published so Web Dashboard can verify ownership privately
             status.put("pairing_key_hash", cfg.getPairingKeyHash());
             String webPinHash = cfg.getEmergencyWebPinHash();
@@ -259,6 +255,19 @@ public final class FirebaseTelemetryClient {
     public static String fetchEmergencyRedirectJson(@NonNull Context context) {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
         return sendJson(cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/emergency_redirect.json", null);
+    }
+
+    /**
+     * Removes this device cleanly from its family node in Firebase and clears
+     * family_id / member_label / app_mode from status.json so it never lingers as LIVE.
+     */
+    public static void leaveFamily(@NonNull Context context, @Nullable String oldFamilyId) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        if (oldFamilyId != null && !oldFamilyId.trim().isEmpty()) {
+            String code = oldFamilyId.trim().toUpperCase(java.util.Locale.US);
+            sendJson(cfg, "DELETE", "antitheft_families/" + code + "/members/" + cfg.getDeviceId() + ".json", null);
+        }
+        pushHeartbeat(context);
     }
 
     /**

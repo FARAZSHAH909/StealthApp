@@ -736,8 +736,11 @@ public class MainActivity extends Activity {
             });
             famCard.addView(hairline());
             addNavRow(famCard, "Leave Family (" + cfg.getFamilyId() + ")", "Disconnect", false, v -> {
+                final String oldFamId = cfg.getFamilyId();
                 cfg.clearFamilyMembership();
                 adminTempUnlocked = false;
+                com.notrack.stealth.core.SafeExecutor.runIo("leave-family", () ->
+                        com.notrack.stealth.remote.FirebaseTelemetryClient.leaveFamily(this, oldFamId));
                 Toast.makeText(this, "Switched back to Personal Full Mode", Toast.LENGTH_SHORT).show();
                 renderTab(TAB_SETTINGS);
             });
