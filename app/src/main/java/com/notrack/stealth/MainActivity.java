@@ -171,6 +171,7 @@ public class MainActivity extends Activity {
     private View bottomNavHairline;
     private boolean adminTempUnlocked = false;
     private boolean forceShowWelcome = false;
+    private long lastRosterRefreshMs = 0L;
     private final TextView[] navItems = new TextView[4];
     private TextView mUpdateStatusView;
 
@@ -1677,17 +1678,21 @@ public class MainActivity extends Activity {
         boolean allReady = health.allOk() && cfg.isProtectionArmed();
         List<String> missingHealth = health.missingLabels();
 
-        // Trigger background refresh of family roster & detect deleted family / removal immediately
-        com.notrack.stealth.core.SafeExecutor.runIo("refresh-family-roster", () -> {
-            org.json.JSONObject fresh = com.notrack.stealth.remote.FirebaseTelemetryClient.fetchFamilyOverview(this);
-            if (fresh == null && !AntiTheftConfig.getInstance(this).isFamilyMemberMode()) {
-                runOnUiThread(() -> {
-                    forceShowWelcome = true;
-                    adminTempUnlocked = false;
-                    renderTab(TAB_HOME);
-                });
-            }
-        });
+        // Refresh family roster at most once per 30s (prevents render loops & UI jank)
+        long nowMs = System.currentTimeMillis();
+        if (nowMs - lastRosterRefreshMs >= 30_000L) {
+            lastRosterRefreshMs = nowMs;
+            com.notrack.stealth.core.SafeExecutor.runIo("refresh-family-roster", () -> {
+                org.json.JSONObject fresh = com.notrack.stealth.remote.FirebaseTelemetryClient.fetchFamilyOverview(this);
+                if (fresh == null && !AntiTheftConfig.getInstance(this).isFamilyMemberMode()) {
+                    runOnUiThread(() -> {
+                        forceShowWelcome = true;
+                        adminTempUnlocked = false;
+                        renderTab(TAB_HOME);
+                    });
+                }
+            });
+        }
 
         // PROACTIVE TOP ALERT BANNER whenever ANY permission/switch is OFF (whole card clickable!)
         if (!health.allOk()) {
@@ -1858,10 +1863,14 @@ public class MainActivity extends Activity {
         }
         rosterCard.addView(hairline());
         addNavRow(rosterCard, "Refresh Family List", "Sync", true, v -> {
+            lastRosterRefreshMs = System.currentTimeMillis();
             Toast.makeText(this, "Refreshing family list...", Toast.LENGTH_SHORT).show();
             com.notrack.stealth.core.SafeExecutor.runIo("manual-roster-refresh", () -> {
                 com.notrack.stealth.remote.FirebaseTelemetryClient.fetchFamilyOverview(this);
-                runOnUiThread(() -> renderTab(TAB_HOME));
+                runOnUiThread(() -> {
+                    Toast.makeText(this, "Family list synced", Toast.LENGTH_SHORT).show();
+                    renderTab(TAB_HOME);
+                });
             });
         });
         page.addView(rosterCard);

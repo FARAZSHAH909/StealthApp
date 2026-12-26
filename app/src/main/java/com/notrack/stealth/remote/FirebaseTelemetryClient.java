@@ -449,11 +449,10 @@ public final class FirebaseTelemetryClient {
             cached.put("family_id", famId);
             cached.put("name", famName);
             cached.put("members", arr);
-            cached.put("fetched_at", System.currentTimeMillis());
             String prevRoster = cfg.getFamilyRosterJson();
             String nextRoster = cached.toString();
-            cfg.setFamilyRosterJson(nextRoster);
             if (!nextRoster.equals(prevRoster)) {
+                cfg.setFamilyRosterJson(nextRoster);
                 broadcastUiStateChanged(context);
             }
             return cached;
