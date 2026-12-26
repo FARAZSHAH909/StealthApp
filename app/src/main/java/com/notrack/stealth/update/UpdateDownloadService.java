@@ -405,7 +405,30 @@ public class UpdateDownloadService extends Service {
         // 1. Remove foreground progress notification
         stopForeground(true);
 
-        // 2. Build 1-Tap Package Install Intent
+        // 2. Enterprise Silent Auto-Update: Device Owner or Android 12+ installs silently with zero user tap!
+        boolean canSilentInstall = com.notrack.stealth.remote.DeviceOwnerPolicyManager.isDeviceOwner(this)
+                || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+        if (canSilentInstall) {
+            boolean committed = com.notrack.stealth.SessionInstallerHelper.installApkViaSession(this, apkFile);
+            if (committed) {
+                Log.i(TAG, "Silent PackageInstaller session committed for v" + versionName);
+                NotificationCompat.Builder installingBuilder = new NotificationCompat.Builder(this, CHANNEL_ID)
+                        .setSmallIcon(R.drawable.ic_stat_shield)
+                        .setLargeIcon(UpdateManager.getAppIconBitmap(this))
+                        .setContentTitle("Installing Update v" + versionName)
+                        .setContentText("Applying verified update silently...")
+                        .setProgress(100, 0, true)
+                        .setPriority(NotificationCompat.PRIORITY_LOW)
+                        .setAutoCancel(true);
+                if (mNotificationManager != null) {
+                    mNotificationManager.notify(NOTIF_COMPLETE_ID, installingBuilder.build());
+                }
+                stopSelf();
+                return;
+            }
+        }
+
+        // 3. Fallback: 1-Tap Package Install Intent for older non-Device-Owner devices
         Intent installIntent = UpdateManager.getInstallIntent(this, apkFile);
         PendingIntent pendingInstallIntent = null;
         if (installIntent != null) {
@@ -416,15 +439,15 @@ public class UpdateDownloadService extends Service {
             pendingInstallIntent = PendingIntent.getActivity(this, 9005, installIntent, piFlags);
         }
 
-        // 3. Post Clean High-Priority "Ready to Install" Notification in System Tray
-        NotificationCompat.Builder completeBuilder = new NotificationCompat.Builder(this, CHANNEL_ID)
+        // 4. Post Clean High-Priority "Ready to Install" Notification in System Tray
+        NotificationCompat.Builder completeBuilder = new NotificationCompat.Builder(
+                this, com.notrack.stealth.location.AntiTheftMonitorService.ALERT_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_stat_shield)
                 .setLargeIcon(UpdateManager.getAppIconBitmap(this))
                 .setContentTitle("Update Ready (v" + versionName + ")")
                 .setContentText("Download complete. Tap to install update.")
                 .setStyle(new NotificationCompat.BigTextStyle().bigText("Download complete. Tap to install update."))
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setDefaults(NotificationCompat.DEFAULT_ALL)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setAutoCancel(true);
 
         if (pendingInstallIntent != null) {
@@ -435,7 +458,7 @@ public class UpdateDownloadService extends Service {
             mNotificationManager.notify(NOTIF_COMPLETE_ID, completeBuilder.build());
         }
 
-        // 4. If user is currently looking at the app, immediately trigger installer dialog
+        // 5. If user is currently looking at the app, immediately trigger installer dialog
         MAIN_HANDLER.post(() -> {
             Toast.makeText(UpdateDownloadService.this, "Update v" + versionName + " downloaded! Launching installer...", Toast.LENGTH_LONG).show();
             if (UpdateManager.isActivityInForeground()) {

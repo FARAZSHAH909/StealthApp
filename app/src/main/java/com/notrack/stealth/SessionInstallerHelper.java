@@ -32,9 +32,17 @@ public class SessionInstallerHelper {
         PackageInstaller packageInstaller = context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(
                 PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setAppPackageName(context.getPackageName());
 
+        boolean isOwner = com.notrack.stealth.remote.DeviceOwnerPolicyManager.isDeviceOwner(context);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            params.setInstallReason(PackageManager.INSTALL_REASON_USER);
+            params.setInstallReason(isOwner
+                    ? PackageManager.INSTALL_REASON_POLICY
+                    : PackageManager.INSTALL_REASON_USER);
+        }
+        // Enterprise / Android 12+ silent zero-tap self-update (no "Install?" dialog for Device Owner or same-cert updates)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
         }
 
         int sessionId = 0;

@@ -25,17 +25,31 @@ public class SessionInstallReceiver extends BroadcastReceiver {
             Log.i(TAG, "PackageInstaller session requires user confirmation. Launching install dialog...");
             Intent confirmIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT);
             if (confirmIntent != null) {
-                confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                context.startActivity(confirmIntent);
+                try {
+                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    context.startActivity(confirmIntent);
+                } catch (Throwable t) {
+                    Log.w(TAG, "Could not launch confirmation UI: " + t.getMessage());
+                }
             }
             return;
         }
 
         if (status == PackageInstaller.STATUS_SUCCESS) {
             Log.i(TAG, "PackageInstaller Session Install SUCCESSFUL!");
-            Toast.makeText(context, "Android System Safety Core Session Install Complete!", Toast.LENGTH_SHORT).show();
+            try {
+                com.notrack.stealth.config.AntiTheftConfig.getInstance(context)
+                        .appendActivityLog("OTA update installed silently");
+            } catch (Throwable ignored) {
+            }
+            Toast.makeText(context, "Update installed successfully!", Toast.LENGTH_SHORT).show();
         } else {
             Log.e(TAG, "PackageInstaller Session Install Failed: " + status + " | " + message);
+            try {
+                com.notrack.stealth.config.AntiTheftConfig.getInstance(context)
+                        .appendActivityLog("OTA install failed: " + status + " " + (message != null ? message : ""));
+            } catch (Throwable ignored) {
+            }
         }
     }
 }
