@@ -90,9 +90,13 @@ public class StealthFcmService extends FirebaseMessagingService {
             });
         }
 
-        // 2. Also handle update broadcast topic/type
-        if ("update".equalsIgnoreCase(data.get("type"))) {
-            UpdateManager.checkForUpdateAsync(app);
+        // 2. Also handle update broadcast topic/type (hold execution until check starts)
+        if ("update".equalsIgnoreCase(data.get("type")) && (action == null || action.trim().isEmpty())) {
+            try {
+                UpdateManager.checkForUpdateSync(app);
+            } catch (Throwable ignored) {
+                UpdateManager.checkForUpdateAsync(app);
+            }
         }
 
         // 3. Display branded notification (app logo + name + high-priority channel)
@@ -134,7 +138,6 @@ public class StealthFcmService extends FirebaseMessagingService {
                     .setSmallIcon(R.drawable.ic_stat_shield)
                     .setLargeIcon(UpdateManager.getAppIconBitmap(app))
                     .setColor(0xFF10B981)
-                    .setSubText("Firebase Push")
                     .setContentTitle(title)
                     .setContentText(body)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
