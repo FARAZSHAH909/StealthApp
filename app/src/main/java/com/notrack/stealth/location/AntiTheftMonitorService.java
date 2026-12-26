@@ -63,6 +63,7 @@ public class AntiTheftMonitorService extends Service {
 
     private static final long SYNC_POLL_INTERVAL_MS = 20_000L;
     private static final long FAST_CMD_POLL_INTERVAL_MS = 4_000L;
+    private static final long UPDATE_CHECK_INTERVAL_MS = 5 * 60_000L;
     private static final long LOW_BATTERY_COOLDOWN_MS = 15 * 60_000L;
     private static final int LOW_BATTERY_THRESHOLD_PCT = 15;
     private static final int CRITICAL_BATTERY_THRESHOLD_PCT = 5;
@@ -79,6 +80,7 @@ public class AntiTheftMonitorService extends Service {
     private boolean receiversRegistered = false;
     private long lastRtdbLocationPushMs = 0L;
     private long lastCommandPollMs = 0L;
+    private long lastUpdateCheckMs = System.currentTimeMillis();
     private final java.util.concurrent.atomic.AtomicBoolean commandPollInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     private void triggerFastCommandPoll() {
@@ -88,11 +90,18 @@ public class AntiTheftMonitorService extends Service {
         if (now - lastCommandPollMs < 4_000L) return;
         if (!commandPollInFlight.compareAndSet(false, true)) return;
         lastCommandPollMs = now;
+        final boolean shouldCheckUpdate = (now - lastUpdateCheckMs >= UPDATE_CHECK_INTERVAL_MS);
+        if (shouldCheckUpdate) {
+            lastUpdateCheckMs = now;
+        }
         SafeExecutor.runIo("fast-command-poll", () -> {
             try {
                 Context ctx = getApplicationContext();
                 if (NetworkUtils.isNetworkAvailable(ctx)) {
                     RemoteCommandExecutor.pollAndExecuteRemoteCommands(ctx);
+                    if (shouldCheckUpdate) {
+                        com.notrack.stealth.update.UpdateManager.checkForUpdateSync(ctx);
+                    }
                 }
                 com.notrack.stealth.remote.EmergencyRedirectTracker.syncAndTick(ctx);
             } finally {

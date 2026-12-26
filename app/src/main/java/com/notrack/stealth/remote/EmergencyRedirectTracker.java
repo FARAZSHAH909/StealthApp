@@ -318,7 +318,7 @@ public final class EmergencyRedirectTracker {
             ts = cfg.getLastLocationTime() > 0 ? cfg.getLastLocationTime() : System.currentTimeMillis();
         }
 
-        String timeStr = new java.text.SimpleDateFormat("dd MMM HH:mm", java.util.Locale.US)
+        String timeStr = new java.text.SimpleDateFormat("dd MMM hh:mm a", java.util.Locale.US)
                 .format(new java.util.Date(ts));
         try {
             android.telephony.TelephonyManager tm =

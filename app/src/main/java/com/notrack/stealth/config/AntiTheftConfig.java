@@ -478,7 +478,7 @@ public final class AntiTheftConfig {
             org.json.JSONArray arr;
             String raw = safeGet(KEY_ACTIVITY_LOG);
             arr = raw.isEmpty() ? new org.json.JSONArray() : new org.json.JSONArray(raw);
-            String stamp = new java.text.SimpleDateFormat("MMM dd, HH:mm", java.util.Locale.US)
+            String stamp = new java.text.SimpleDateFormat("MMM dd, hh:mm a", java.util.Locale.US)
                     .format(new java.util.Date());
             org.json.JSONArray next = new org.json.JSONArray();
             next.put(stamp + "  •  " + event);

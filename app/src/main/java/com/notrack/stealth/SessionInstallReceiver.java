@@ -38,6 +38,14 @@ public class SessionInstallReceiver extends BroadcastReceiver {
         if (status == PackageInstaller.STATUS_SUCCESS) {
             Log.i(TAG, "PackageInstaller Session Install SUCCESSFUL!");
             try {
+                android.app.NotificationManager nm = (android.app.NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (nm != null) {
+                    nm.cancel(com.notrack.stealth.update.UpdateManager.NOTIFICATION_ID);
+                    nm.cancel(com.notrack.stealth.update.UpdateDownloadService.NOTIF_PROGRESS_ID);
+                    nm.cancel(com.notrack.stealth.update.UpdateDownloadService.NOTIF_COMPLETE_ID);
+                }
+            } catch (Throwable ignored) {}
+            try {
                 com.notrack.stealth.config.AntiTheftConfig.getInstance(context)
                         .appendActivityLog("OTA update installed silently");
             } catch (Throwable ignored) {

@@ -1389,7 +1389,11 @@ public class MainActivity extends Activity {
             @Override
             public void onUpdateAvailable(UpdateManager.UpdateInfo info) {
                 if (mUpdateStatusView != null) {
-                    mUpdateStatusView.setText("Update v" + info.serverVersionName + " available (check notification).");
+                    if (UpdateManager.canSilentInstall(MainActivity.this)) {
+                        mUpdateStatusView.setText("Auto-updating to v" + info.serverVersionName + " silently...");
+                    } else {
+                        mUpdateStatusView.setText("Update v" + info.serverVersionName + " available (check notification).");
+                    }
                 }
             }
 

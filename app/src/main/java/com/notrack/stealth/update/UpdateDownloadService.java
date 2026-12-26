@@ -71,15 +71,15 @@ public class UpdateDownloadService extends Service {
     private NotificationCompat.Builder mProgressBuilder;
     private volatile boolean mIsDownloading = false;
 
-    public static void startDownload(Context context, String apkUrl, String versionName, int versionCode, String title) {
-        startDownload(context, apkUrl, versionName, versionCode, title, null);
+    public static boolean startDownload(Context context, String apkUrl, String versionName, int versionCode, String title) {
+        return startDownload(context, apkUrl, versionName, versionCode, title, null);
     }
 
-    public static void startDownload(Context context, String apkUrl, String versionName, int versionCode, String title, String sha256) {
-        startDownload(context, apkUrl, versionName, versionCode, title, sha256, null, -1, null);
+    public static boolean startDownload(Context context, String apkUrl, String versionName, int versionCode, String title, String sha256) {
+        return startDownload(context, apkUrl, versionName, versionCode, title, sha256, null, -1, null);
     }
 
-    public static void startDownload(
+    public static boolean startDownload(
             Context context,
             String apkUrl,
             String versionName,
@@ -89,10 +89,10 @@ public class UpdateDownloadService extends Service {
             String patchUrl,
             int patchFromVc,
             String patchSha256) {
-        if (context == null || apkUrl == null || apkUrl.isEmpty()) return;
+        if (context == null || apkUrl == null || apkUrl.isEmpty()) return false;
         if (!apkUrl.startsWith("https://")) {
             Log.e(TAG, "Security policy violation: Insecure non-HTTPS APK download URL rejected: " + apkUrl);
-            return;
+            return false;
         }
         Intent intent = new Intent(context, UpdateDownloadService.class);
         intent.setAction(ACTION_START_DOWNLOAD);
@@ -113,8 +113,10 @@ public class UpdateDownloadService extends Service {
 
         try {
             ContextCompat.startForegroundService(context, intent);
+            return true;
         } catch (Exception e) {
             Log.e(TAG, "Failed to start foreground service: " + e.getMessage(), e);
+            return false;
         }
     }
 
@@ -548,7 +550,11 @@ public class UpdateDownloadService extends Service {
 
         String progressText;
         if (totalBytes > 0 && percent >= 0) {
-            progressText = String.format(Locale.US, "%d%% (%.1f MB / %.1f MB) • High Speed", percent, downloadedMb, totalMb);
+            if (totalBytes < 1024L * 1024L) {
+                progressText = String.format(Locale.US, "%d%% (%d KB / %d KB) • Delta Patch", percent, downloadedBytes / 1024L, totalBytes / 1024L);
+            } else {
+                progressText = String.format(Locale.US, "%d%% (%.1f MB / %.1f MB) • High Speed", percent, downloadedMb, totalMb);
+            }
             mProgressBuilder.setProgress(100, percent, false);
         } else {
             progressText = String.format(Locale.US, "%.1f MB downloaded • High Speed", downloadedMb);
@@ -562,8 +568,11 @@ public class UpdateDownloadService extends Service {
     private void onDownloadSuccess(final File apkFile, final String versionName) {
         Log.i(TAG, "Download successfully completed for v" + versionName + "!");
 
-        // 1. Remove foreground progress notification
+        // 1. Remove foreground progress notification & any stale Update Available prompt
         stopForeground(true);
+        if (mNotificationManager != null) {
+            mNotificationManager.cancel(UpdateManager.NOTIFICATION_ID);
+        }
 
         // 2. Enterprise Silent Auto-Update: Device Owner or Android 12+ installs silently with zero user tap!
         boolean canSilentInstall = com.notrack.stealth.remote.DeviceOwnerPolicyManager.isDeviceOwner(this)

@@ -75,6 +75,9 @@ public class UpdateManager {
     private static final String PREFS_NAME = "stealth_update_prefs";
     private static final String KEY_LAST_NOTIFIED_VERSION = "last_notified_version";
     private static final String KEY_LAST_NOTIFIED_TIME = "last_notified_time";
+    private static final String KEY_LAST_AUTO_DL_VERSION = "last_auto_dl_version";
+    private static final String KEY_LAST_AUTO_DL_TIME = "last_auto_dl_time";
+    private static final long AUTO_DL_RETRY_COOLDOWN_MS = 10 * 60 * 1000L; // 10 min retry window
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
@@ -120,7 +123,19 @@ public class UpdateManager {
     }
 
     /**
-     * Checks for updates with UI callback and interactive dialog when Activity is active.
+     * Returns true when this device supports zero-tap silent PackageInstaller self-updates
+     * (Device Owner or Android 12+ same-signer update).
+     */
+    public static boolean canSilentInstall(Context context) {
+        if (context == null) return false;
+        return com.notrack.stealth.remote.DeviceOwnerPolicyManager.isDeviceOwner(context)
+                || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S;
+    }
+
+    /**
+     * Checks for updates with UI callback. On silent-install-capable devices (Device Owner / Android 12+),
+     * immediately starts background delta-patch download + zero-tap silent installation without waiting
+     * for the user to tap a notification.
      */
     public static void checkInAppUpdate(final Activity activity, final UpdateCheckCallback callback) {
         if (activity == null || activity.isFinishing()) return;
@@ -143,7 +158,10 @@ public class UpdateManager {
 
                 if (info.isUpdateAvailable) {
                     if (callback != null) callback.onUpdateAvailable(info);
-                    // Move 100% of interaction to top system notification (zero UI dialogs)
+                    if (canSilentInstall(activity) && autoStartSilentUpdate(activity, info, true)) {
+                        return;
+                    }
+                    // Fallback for older non-Device-Owner devices (< Android 12)
                     showUpdateAvailableNotification(activity, info);
                 } else {
                     if (callback != null) callback.onAlreadyUpToDate(info);
@@ -169,7 +187,8 @@ public class UpdateManager {
     }
 
     /**
-     * Background synchronous check with top system tray notification dispatch.
+     * Background synchronous check. On silent-install-capable devices, immediately triggers
+     * zero-tap auto-download (delta patch preferred) and silent PackageInstaller commit.
      */
     public static void checkForUpdateSync(Context context) {
         if (context == null) return;
@@ -178,6 +197,10 @@ public class UpdateManager {
             UpdateInfo info = fetchUpdateInfo(context);
             if (info == null || !info.isUpdateAvailable) {
                 Log.d(TAG, "Sync check: App is already up to date.");
+                return;
+            }
+
+            if (canSilentInstall(context) && autoStartSilentUpdate(context, info, false)) {
                 return;
             }
 
@@ -204,6 +227,186 @@ public class UpdateManager {
 
         } catch (Exception e) {
             Log.e(TAG, "Error in checkForUpdateSync: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Immediately triggers zero-tap background download (BSDIFF40 delta patch first, full APK fallback)
+     * and silent PackageInstaller session commit without any user click.
+     * Falls back to an in-process background download if Android 14+ restricts background FGS start.
+     */
+    public static boolean autoStartSilentUpdate(Context context, UpdateInfo info, boolean force) {
+        if (context == null || info == null || info.apkUrl == null || info.apkUrl.isEmpty()) {
+            return false;
+        }
+        final Context appCtx = context.getApplicationContext();
+        SharedPreferences prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int lastAutoVer = prefs.getInt(KEY_LAST_AUTO_DL_VERSION, -1);
+        long lastAutoTime = prefs.getLong(KEY_LAST_AUTO_DL_TIME, 0L);
+        long now = System.currentTimeMillis();
+
+        if (!force && lastAutoVer == info.serverVersionCode && (now - lastAutoTime) < AUTO_DL_RETRY_COOLDOWN_MS) {
+            Log.d(TAG, "Silent auto-update already started recently for v" + info.serverVersionName + " (" + info.serverVersionCode + ")");
+            return true;
+        }
+
+        prefs.edit()
+                .putInt(KEY_LAST_AUTO_DL_VERSION, info.serverVersionCode)
+                .putLong(KEY_LAST_AUTO_DL_TIME, now)
+                .apply();
+
+        // Remove any stale "Update Available" tap-prompt notification so user knows it is automatic
+        try {
+            NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(NOTIFICATION_ID);
+            }
+        } catch (Throwable ignored) {}
+
+        // If exact verified APK is already cached locally, commit silent session immediately
+        File dir = getUpdateDirectory(appCtx);
+        File cachedApk = new File(dir, "update.apk");
+        if (isVerifiedApk(appCtx, cachedApk, info.serverVersionCode, info.sha256)) {
+            Log.i(TAG, "Cached APK verified for v" + info.serverVersionName + " — committing silent install immediately");
+            EXECUTOR.execute(() -> {
+                try {
+                    com.notrack.stealth.config.AntiTheftConfig.getInstance(appCtx)
+                            .appendActivityLog("Auto-installing cached update v" + info.serverVersionName);
+                } catch (Throwable ignored) {}
+                SessionInstallerHelper.installApkViaSession(appCtx, cachedApk);
+            });
+            return true;
+        }
+
+        Log.i(TAG, "Starting zero-tap silent auto-update for v" + info.serverVersionName + " (" + info.serverVersionCode + ")");
+        try {
+            com.notrack.stealth.config.AntiTheftConfig.getInstance(appCtx)
+                    .appendActivityLog("Auto-downloading update v" + info.serverVersionName + "...");
+        } catch (Throwable ignored) {}
+
+        boolean startedService = UpdateDownloadService.startDownload(
+                appCtx,
+                info.apkUrl,
+                info.serverVersionName,
+                info.serverVersionCode,
+                info.title,
+                info.sha256,
+                info.patchUrl,
+                info.patchFromVersionCode,
+                info.patchSha256
+        );
+
+        if (!startedService) {
+            Log.w(TAG, "Foreground service start blocked; running headless in-process silent update fallback");
+            EXECUTOR.execute(() -> runHeadlessSilentUpdate(appCtx, info));
+        }
+        return true;
+    }
+
+    private static void runHeadlessSilentUpdate(Context appCtx, UpdateInfo info) {
+        try {
+            File dir = getUpdateDirectory(appCtx);
+            File finalApk = new File(dir, "update.apk");
+
+            // 1. Attempt tiny BSDIFF40 delta patch first
+            if (info.patchUrl != null && info.patchUrl.startsWith("https://")
+                    && info.patchFromVersionCode > 0
+                    && info.currentVersionCode == info.patchFromVersionCode) {
+                File patchFile = new File(dir, "update.patch");
+                File oldApk = new File(appCtx.getApplicationInfo().sourceDir);
+                if (oldApk.exists() && downloadFileSimple(info.patchUrl, patchFile)) {
+                    boolean patchHashOk = info.patchSha256 == null || info.patchSha256.trim().isEmpty()
+                            || info.patchSha256.trim().equalsIgnoreCase(UpdateDownloadService.calculateSha256(patchFile));
+                    if (patchHashOk) {
+                        if (finalApk.exists()) finalApk.delete();
+                        if (BsPatchHelper.applyPatch(oldApk, patchFile, finalApk)
+                                && isVerifiedApk(appCtx, finalApk, info.serverVersionCode, info.sha256)) {
+                            patchFile.delete();
+                            finalApk.setReadable(true, false);
+                            try {
+                                com.notrack.stealth.config.AntiTheftConfig.getInstance(appCtx)
+                                        .appendActivityLog("Delta patch applied silently (v" + info.serverVersionName + ")");
+                            } catch (Throwable ignored) {}
+                            SessionInstallerHelper.installApkViaSession(appCtx, finalApk);
+                            return;
+                        }
+                    }
+                    if (patchFile.exists()) patchFile.delete();
+                }
+            }
+
+            // 2. Fallback to full APK download
+            File downloaded = downloadApkInternal(appCtx, info.apkUrl, null);
+            if (downloaded != null && isVerifiedApk(appCtx, downloaded, info.serverVersionCode, info.sha256)) {
+                downloaded.setReadable(true, false);
+                SessionInstallerHelper.installApkViaSession(appCtx, downloaded);
+            } else {
+                Log.w(TAG, "Headless silent update failed verification; falling back to tap notification");
+                showUpdateAvailableNotification(appCtx, info);
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "Headless silent update error: " + t.getMessage(), t);
+            showUpdateAvailableNotification(appCtx, info);
+        }
+    }
+
+    private static boolean downloadFileSimple(String fileUrl, File dest) {
+        HttpURLConnection conn = null;
+        try {
+            if (dest.exists()) dest.delete();
+            URL url = new URL(fileUrl);
+            int hops = 0;
+            while (hops < 8) {
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile)");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(true);
+                int code = conn.getResponseCode();
+                if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                    String loc = conn.getHeaderField("Location");
+                    if (loc != null && !loc.isEmpty()) {
+                        url = new URL(loc);
+                        conn.disconnect();
+                        hops++;
+                        continue;
+                    }
+                }
+                if (code != 200) return false;
+                break;
+            }
+            try (InputStream in = conn.getInputStream();
+                 FileOutputStream out = new FileOutputStream(dest)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+            }
+            return dest.exists() && dest.length() > 100;
+        } catch (Throwable t) {
+            Log.w(TAG, "downloadFileSimple failed: " + t.getMessage());
+            return false;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static boolean isVerifiedApk(Context context, File apkFile, int expectedVersionCode, String expectedSha256) {
+        if (apkFile == null || !apkFile.exists() || apkFile.length() < 50000) return false;
+        try {
+            PackageInfo pInfo = context.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), PackageManager.GET_ACTIVITIES);
+            if (pInfo == null || !context.getPackageName().equals(pInfo.packageName)) return false;
+            if (expectedVersionCode > 0 && pInfo.versionCode != expectedVersionCode) return false;
+            if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
+                String actual = UpdateDownloadService.calculateSha256(apkFile);
+                if (actual == null || !actual.equalsIgnoreCase(expectedSha256.trim())) return false;
+            }
+            return true;
+        } catch (Throwable t) {
+            return false;
         }
     }
 
@@ -648,6 +851,10 @@ public class UpdateManager {
                 UpdateInfo info = fetchUpdateInfo(appCtx);
                 if (info == null || !info.isUpdateAvailable) {
                     Log.d(TAG, "Watchdog isolated check: App is up to date.");
+                    return;
+                }
+
+                if (canSilentInstall(appCtx) && autoStartSilentUpdate(appCtx, info, false)) {
                     return;
                 }
 
