@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private static final int REQ_DEVICE_ADMIN = 303;
     private static final int REQ_APP_UNLOCK = 401;
     private static final int REQ_DEVICE_OWNER_UNLOCK = 402;
+    private static final int REQ_ADMIN_ACCESS_UNLOCK = 403;
 
     private static final int TAB_HOME = 0;
     private static final int TAB_SECURITY = 1;
@@ -77,8 +78,13 @@ public class MainActivity extends Activity {
     private static final String C_TEXT = "#FAFAFA";
     private static final String C_MUTED = "#A1A1AA";
     private static final String C_DIM = "#71717A";
-    private static final String C_GREEN = "#22C55E";
+    private static final String C_GREEN = "#10B981";
     private static final String C_RED = "#EF4444";
+    private static final String C_EMERALD_BG = "#08241C";
+    private static final String C_EMERALD_BORDER = "#135943";
+    private static final String C_WARN_BG = "#26180B";
+    private static final String C_WARN_BORDER = "#78350F";
+    private static final String C_WARN_TEXT = "#FBBF24";
 
     private int currentTab = TAB_HOME;
     private boolean sessionAuthenticated = false;
@@ -106,7 +112,7 @@ public class MainActivity extends Activity {
         String sig = com.notrack.stealth.core.PermissionHealthHelper.check(this).missingLabels().toString();
         if (lastUiHealthSig != null && !lastUiHealthSig.equals(sig)) {
             lastUiHealthSig = sig;
-            if (currentTab == TAB_HOME) {
+            if (currentTab == TAB_HOME && !isWelcomeModeActive(AntiTheftConfig.getInstance(this))) {
                 renderTab(TAB_HOME);
             }
         } else if (lastUiHealthSig == null) {
@@ -253,6 +259,16 @@ public class MainActivity extends Activity {
             } else {
                 Toast.makeText(this, "Unlock required to open Device Owner", Toast.LENGTH_SHORT).show();
             }
+        } else if (requestCode == REQ_ADMIN_ACCESS_UNLOCK) {
+            awaitingAppUnlock = false;
+            if (resultCode == RESULT_OK) {
+                sessionAuthenticated = true;
+                adminTempUnlocked = true;
+                renderTab(TAB_HOME);
+                Toast.makeText(this, "Manual controls unlocked", Toast.LENGTH_SHORT).show();
+            } else {
+                Toast.makeText(this, "Phone unlock required for Admin Access", Toast.LENGTH_SHORT).show();
+            }
         } else {
             renderTab(currentTab);
         }
@@ -346,13 +362,19 @@ public class MainActivity extends Activity {
         setContentView(root);
     }
 
+    private boolean isWelcomeModeActive(AntiTheftConfig cfg) {
+        return !cfg.hasChosenMode() && !DeviceOwnerPolicyManager.isDeviceOwner(this);
+    }
+
     private void renderTab(int tab) {
         currentTab = tab;
         AntiTheftConfig modeCfg = AntiTheftConfig.getInstance(this);
-        boolean showSimpleMember = modeCfg.isFamilyMemberMode() && !adminTempUnlocked;
+        boolean showWelcome = isWelcomeModeActive(modeCfg);
+        boolean showSimpleMember = !showWelcome && modeCfg.isFamilyMemberMode() && !adminTempUnlocked;
+        boolean hideNav = showWelcome || showSimpleMember;
 
-        if (bottomNavBar != null) bottomNavBar.setVisibility(showSimpleMember ? View.GONE : View.VISIBLE);
-        if (bottomNavHairline != null) bottomNavHairline.setVisibility(showSimpleMember ? View.GONE : View.VISIBLE);
+        if (bottomNavBar != null) bottomNavBar.setVisibility(hideNav ? View.GONE : View.VISIBLE);
+        if (bottomNavHairline != null) bottomNavHairline.setVisibility(hideNav ? View.GONE : View.VISIBLE);
 
         for (int i = 0; i < 4; i++) {
             boolean active = (i == tab) || (tab == TAB_DEVICE_OWNER && i == TAB_SETTINGS);
@@ -375,6 +397,12 @@ public class MainActivity extends Activity {
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             slp.setMargins(0, 0, 0, 28);
             page.addView(stopBtn, slp);
+        }
+
+        if (showWelcome) {
+            buildModeWelcomeScreen(page, modeCfg);
+            contentContainer.addView(page);
+            return;
         }
 
         if (showSimpleMember) {
@@ -735,17 +763,16 @@ public class MainActivity extends Activity {
                 renderTab(TAB_HOME);
             });
             famCard.addView(hairline());
-            addNavRow(famCard, "Leave Family (" + cfg.getFamilyId() + ")", "Disconnect", false, v -> {
-                final String oldFamId = cfg.getFamilyId();
-                cfg.clearFamilyMembership();
-                adminTempUnlocked = false;
-                com.notrack.stealth.core.SafeExecutor.runIo("leave-family", () ->
-                        com.notrack.stealth.remote.FirebaseTelemetryClient.leaveFamily(this, oldFamId));
-                Toast.makeText(this, "Switched back to Personal Full Mode", Toast.LENGTH_SHORT).show();
-                renderTab(TAB_SETTINGS);
-            });
+            addNavRow(famCard, "Disconnect / Leave Family (" + cfg.getFamilyId() + ")", "Leave", false, v ->
+                    confirmLeaveFamily(cfg));
         } else {
             addNavRow(famCard, "Join Family (Simple Mode)", "Code", false, v -> showJoinFamilyDialog());
+            famCard.addView(hairline());
+            addNavRow(famCard, "Open Mode Welcome Screen", "Switch", false, v -> {
+                cfg.setModeChosen(false);
+                adminTempUnlocked = false;
+                renderTab(TAB_HOME);
+            });
         }
         page.addView(famCard);
 
@@ -1324,56 +1351,283 @@ public class MainActivity extends Activity {
         renderTab(currentTab);
     }
 
+    private void buildModeWelcomeScreen(LinearLayout page, AntiTheftConfig cfg) {
+        // Subtle intro header
+        TextView eyebrow = new TextView(this);
+        eyebrow.setText("WELCOME TO STEALTH SECURITY");
+        eyebrow.setTextColor(Color.parseColor(C_GREEN));
+        eyebrow.setTextSize(11);
+        eyebrow.setTypeface(Typeface.DEFAULT_BOLD);
+        eyebrow.setLetterSpacing(0.10f);
+        eyebrow.setPadding(8, 18, 8, 8);
+        page.addView(eyebrow);
+
+        TextView heroTitle = new TextView(this);
+        heroTitle.setText("Protect this phone in seconds");
+        heroTitle.setTextColor(Color.parseColor(C_TEXT));
+        heroTitle.setTextSize(26);
+        heroTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        heroTitle.setPadding(8, 0, 8, 10);
+        page.addView(heroTitle);
+
+        TextView heroSub = new TextView(this);
+        heroSub.setText("Choose how this phone should be managed. Every phone keeps its own private, isolated data.");
+        heroSub.setTextColor(Color.parseColor(C_MUTED));
+        heroSub.setTextSize(13);
+        heroSub.setPadding(8, 0, 8, 28);
+        page.addView(heroSub);
+
+        // PRIMARY PROMINENT CARD: Join Family
+        LinearLayout famCard = new LinearLayout(this);
+        famCard.setOrientation(LinearLayout.VERTICAL);
+        famCard.setBackground(rounded(C_EMERALD_BG, C_EMERALD_BORDER, 26, 2));
+        famCard.setPadding(42, 42, 42, 40);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        flp.setMargins(0, 0, 0, 22);
+        famCard.setLayoutParams(flp);
+
+        TextView famPill = new TextView(this);
+        famPill.setText("RECOMMENDED  •  SIMPLE 1-SCREEN MODE");
+        famPill.setTextColor(Color.parseColor(C_GREEN));
+        famPill.setTextSize(10);
+        famPill.setTypeface(Typeface.DEFAULT_BOLD);
+        famPill.setLetterSpacing(0.08f);
+        famCard.addView(famPill);
+
+        TextView famHeading = new TextView(this);
+        famHeading.setText("Join Family");
+        famHeading.setTextColor(Color.parseColor(C_TEXT));
+        famHeading.setTextSize(22);
+        famHeading.setTypeface(Typeface.DEFAULT_BOLD);
+        famHeading.setPadding(0, 12, 0, 6);
+        famCard.addView(famHeading);
+
+        TextView famDesc = new TextView(this);
+        famDesc.setText("Enter your Family Join Code from the Admin Dashboard. All security guards, email alerts & SMS protection turn ON automatically.");
+        famDesc.setTextColor(Color.parseColor(C_MUTED));
+        famDesc.setTextSize(12);
+        famDesc.setPadding(0, 0, 0, 14);
+        famCard.addView(famDesc);
+
+        EditText codeInput = addInput(famCard, "FAMILY JOIN CODE", "e.g. FAM-4829",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS, "");
+        EditText nameInput = addInput(famCard, "YOUR NAME / PHONE LABEL", "e.g. Sister's Phone",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS, "");
+
+        TextView errText = new TextView(this);
+        errText.setTextColor(Color.parseColor(C_RED));
+        errText.setTextSize(12);
+        errText.setPadding(0, 10, 0, 10);
+        errText.setVisibility(View.GONE);
+        famCard.addView(errText);
+
+        Button joinBtn = solidButton("Connect to Family", C_GREEN, "#062118");
+        joinBtn.setOnClickListener(v -> {
+            String code = codeInput.getText() != null ? codeInput.getText().toString().trim() : "";
+            String label = nameInput.getText() != null ? nameInput.getText().toString().trim() : "";
+            if (code.isEmpty()) {
+                errText.setText("Enter the Family Join Code from Admin Dashboard.");
+                errText.setVisibility(View.VISIBLE);
+                return;
+            }
+            errText.setVisibility(View.GONE);
+            joinBtn.setEnabled(false);
+            joinBtn.setText("Connecting...");
+            com.notrack.stealth.core.SafeExecutor.runIo("welcome-join-family", () -> {
+                String err = com.notrack.stealth.remote.FirebaseTelemetryClient.joinFamily(this, code, label);
+                runOnUiThread(() -> {
+                    joinBtn.setEnabled(true);
+                    joinBtn.setText("Connect to Family");
+                    if (err == null) {
+                        adminTempUnlocked = false;
+                        Toast.makeText(this, "Connected to Family! Protection active.", Toast.LENGTH_LONG).show();
+                        renderTab(TAB_HOME);
+                    } else {
+                        errText.setText(err);
+                        errText.setVisibility(View.VISIBLE);
+                    }
+                });
+            });
+        });
+        LinearLayout.LayoutParams jlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        jlp.setMargins(0, 18, 0, 0);
+        famCard.addView(joinBtn, jlp);
+        page.addView(famCard);
+
+        // SECONDARY OPTION: Manual Control
+        LinearLayout manualCard = groupCard();
+        manualCard.setPadding(36, 30, 36, 30);
+
+        TextView mTitle = new TextView(this);
+        mTitle.setText("Manual Control");
+        mTitle.setTextColor(Color.parseColor(C_TEXT));
+        mTitle.setTextSize(16);
+        mTitle.setTypeface(Typeface.DEFAULT_BOLD);
+        manualCard.addView(mTitle);
+
+        TextView mDesc = new TextView(this);
+        mDesc.setText("Full standalone control with all tabs (Home, Security, Log, Settings & Device Owner) for your personal phone.");
+        mDesc.setTextColor(Color.parseColor(C_DIM));
+        mDesc.setTextSize(12);
+        mDesc.setPadding(0, 6, 0, 18);
+        manualCard.addView(mDesc);
+
+        Button manualBtn = outlineButton("Continue in Manual Mode");
+        manualBtn.setOnClickListener(v -> {
+            cfg.setModeChosen(true);
+            cfg.setAppMode("personal");
+            adminTempUnlocked = false;
+            com.notrack.stealth.core.SafeExecutor.runIo("manual-mode-hb", () ->
+                    com.notrack.stealth.remote.FirebaseTelemetryClient.pushHeartbeat(this));
+            renderTab(TAB_HOME);
+        });
+        manualCard.addView(manualBtn);
+        page.addView(manualCard);
+
+        TextView note = new TextView(this);
+        note.setText("Device ID: " + cfg.getDeviceId() + "  •  You can switch modes anytime in Settings.");
+        note.setTextColor(Color.parseColor(C_DIM));
+        note.setTextSize(11);
+        note.setGravity(Gravity.CENTER);
+        note.setPadding(16, 26, 16, 16);
+        page.addView(note);
+    }
+
+    private void confirmLeaveFamily(AntiTheftConfig cfg) {
+        new AlertDialog.Builder(this)
+                .setTitle("Disconnect from Family?")
+                .setMessage("This phone will be removed immediately from " + cfg.getFamilyName()
+                        + " (" + cfg.getFamilyId() + ") on the Admin Dashboard and return to the Welcome Screen.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Disconnect", (d, w) -> {
+                    final String oldFamId = cfg.getFamilyId();
+                    cfg.clearFamilyMembership();
+                    cfg.setModeChosen(false);
+                    adminTempUnlocked = false;
+                    com.notrack.stealth.core.SafeExecutor.runIo("leave-family", () ->
+                            com.notrack.stealth.remote.FirebaseTelemetryClient.leaveFamily(this, oldFamId));
+                    Toast.makeText(this, "Disconnected from family", Toast.LENGTH_SHORT).show();
+                    renderTab(TAB_HOME);
+                })
+                .show();
+    }
+
+    private void openAdminAccessFromMember() {
+        KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+        if (km != null && km.isDeviceSecure()) {
+            Intent confirm = km.createConfirmDeviceCredentialIntent(
+                    "Admin Access",
+                    "Unlock with your phone screen lock to open manual controls"
+            );
+            if (confirm != null) {
+                awaitingAppUnlock = true;
+                startActivityForResult(confirm, REQ_ADMIN_ACCESS_UNLOCK);
+                return;
+            }
+        }
+        adminTempUnlocked = true;
+        renderTab(TAB_HOME);
+        Toast.makeText(this, "Manual controls unlocked", Toast.LENGTH_SHORT).show();
+    }
+
     private void buildMemberModeScreen(LinearLayout page, AntiTheftConfig cfg) {
         com.notrack.stealth.core.PermissionHealthHelper.Status health =
                 com.notrack.stealth.core.PermissionHealthHelper.check(this);
+        boolean adminOk = AntiTheftDeviceAdminReceiver.isAdminActive(this);
+        boolean accOk = PowerMenuAccessibilityService.isServiceConnected();
         boolean allReady = health.allOk() && cfg.isProtectionArmed();
+        List<String> missingHealth = health.missingLabels();
 
-        LinearLayout hero = groupCard();
-        hero.setPadding(44, 52, 44, 48);
+        // Trigger background refresh of family roster once per render if online
+        com.notrack.stealth.core.SafeExecutor.runIo("refresh-family-roster", () -> {
+            org.json.JSONObject fresh = com.notrack.stealth.remote.FirebaseTelemetryClient.fetchFamilyOverview(this);
+            if (fresh != null) {
+                // Roster cached for next draw; only refresh quietly without resetting scroll/focus
+            }
+        });
+
+        // PROACTIVE TOP ALERT BANNER whenever ANY permission/switch is OFF
+        if (!health.allOk()) {
+            LinearLayout banner = new LinearLayout(this);
+            banner.setOrientation(LinearLayout.VERTICAL);
+            banner.setBackground(rounded(C_WARN_BG, C_WARN_BORDER, 22, 2));
+            banner.setPadding(34, 28, 34, 28);
+            LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            blp.setMargins(0, 0, 0, 18);
+            banner.setLayoutParams(blp);
+
+            TextView bTitle = new TextView(this);
+            bTitle.setText("⚠  ACTION REQUIRED  •  " + android.text.TextUtils.join(", ", missingHealth));
+            bTitle.setTextColor(Color.parseColor(C_WARN_TEXT));
+            bTitle.setTextSize(12);
+            bTitle.setTypeface(Typeface.DEFAULT_BOLD);
+            banner.addView(bTitle);
+
+            TextView bSub = new TextView(this);
+            bSub.setText("Tap below to turn everything back ON so your phone stays protected.");
+            bSub.setTextColor(Color.parseColor("#FDE68A"));
+            bSub.setTextSize(12);
+            bSub.setPadding(0, 6, 0, 0);
+            banner.addView(bSub);
+            page.addView(banner);
+        }
+
+        // MODERN HERO SHIELD CARD
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setBackground(rounded(allReady ? C_EMERALD_BG : C_SURFACE,
+                allReady ? C_EMERALD_BORDER : C_BORDER, 26, 2));
+        hero.setPadding(42, 44, 42, 40);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hlp.setMargins(0, 0, 0, 10);
+        hero.setLayoutParams(hlp);
 
         TextView badge = new TextView(this);
-        badge.setText("PROTECTED BY " + cfg.getFamilyName().toUpperCase(java.util.Locale.US));
-        badge.setTextColor(Color.parseColor(C_DIM));
-        badge.setTextSize(11);
+        badge.setText("FAMILY PROTECTION  •  " + cfg.getFamilyName().toUpperCase(java.util.Locale.US));
+        badge.setTextColor(Color.parseColor(allReady ? C_GREEN : C_MUTED));
+        badge.setTextSize(10);
         badge.setTypeface(Typeface.DEFAULT_BOLD);
         badge.setLetterSpacing(0.08f);
         hero.addView(badge);
 
         TextView statusDot = new TextView(this);
-        statusDot.setText(allReady ? "●  Protected" : "●  Action Needed");
-        statusDot.setTextColor(Color.parseColor(allReady ? C_GREEN : C_RED));
+        statusDot.setText(allReady ? "●  Protection ON" : "●  Setup Incomplete");
+        statusDot.setTextColor(Color.parseColor(allReady ? C_GREEN : C_WARN_TEXT));
         statusDot.setTextSize(14);
         statusDot.setTypeface(Typeface.DEFAULT_BOLD);
-        statusDot.setPadding(0, 22, 0, 8);
+        statusDot.setPadding(0, 18, 0, 6);
         hero.addView(statusDot);
 
         TextView headline = new TextView(this);
-        headline.setText(allReady ? "This phone is safe" : "1 tap to finish setup");
+        headline.setText(allReady ? "This phone is protected" : "Tap to finish protection");
         headline.setTextColor(Color.parseColor(C_TEXT));
-        headline.setTextSize(24);
+        headline.setTextSize(23);
         headline.setTypeface(Typeface.DEFAULT_BOLD);
-        headline.setPadding(0, 0, 0, 10);
+        headline.setPadding(0, 0, 0, 8);
         hero.addView(headline);
 
         String labelText = cfg.getMemberLabel().isEmpty() ? cfg.getDeviceId() : cfg.getMemberLabel();
         TextView sub = new TextView(this);
-        sub.setText(labelText + " • Managed from your Family Admin Dashboard (" + cfg.getFamilyId() + ").");
+        sub.setText(labelText + "  •  Code " + cfg.getFamilyId() + "  •  All anti-theft guards active");
         sub.setTextColor(Color.parseColor(C_MUTED));
-        sub.setTextSize(13);
-        sub.setPadding(0, 0, 0, 32);
+        sub.setTextSize(12);
+        sub.setPadding(0, 0, 0, 26);
         hero.addView(sub);
 
         if (!health.notificationsEnabled) {
-            Button bNotif = solidButton("Allow Notifications", "#FFFFFF", "#0D0D0F");
+            Button bNotif = solidButton("Turn On Notifications", C_WARN_TEXT, "#1C1305");
             bNotif.setOnClickListener(v -> requestOrOpenNotificationPermission());
             hero.addView(bNotif);
         } else if (!health.smsGranted || !health.locationGranted) {
-            Button bPerms = solidButton("Allow Permissions", C_GREEN, "#0D0D0F");
+            Button bPerms = solidButton("Allow SMS & Location", C_GREEN, "#062118");
             bPerms.setOnClickListener(v -> requestCoreRuntimePermissions());
             hero.addView(bPerms);
         } else if (!health.gpsEnabled) {
-            Button bGps = solidButton("Turn On GPS", C_GREEN, "#0D0D0F");
+            Button bGps = solidButton("Turn On GPS", C_GREEN, "#062118");
             bGps.setOnClickListener(v -> {
                 awaitingExternalIntent = true;
                 try {
@@ -1384,7 +1638,7 @@ public class MainActivity extends Activity {
             });
             hero.addView(bGps);
         } else if (!cfg.isProtectionArmed()) {
-            Button bArm = solidButton("Turn On Protection", C_GREEN, "#0D0D0F");
+            Button bArm = solidButton("Activate Protection", C_GREEN, "#062118");
             bArm.setOnClickListener(v -> {
                 cfg.setProtectionArmed(true);
                 AntiTheftMonitorService.startProtection(this);
@@ -1394,29 +1648,74 @@ public class MainActivity extends Activity {
         }
         page.addView(hero);
 
-        addSectionLabel(page, "STATUS");
+        // ONE-TAP PROTECTION HEALTH CHECKLIST
+        addSectionLabel(page, "PROTECTION HEALTH");
         LinearLayout st = groupCard();
-        addInfoRow(st, "Notifications", health.notificationsEnabled ? "On" : "Off");
+        addNavRow(st, "Notifications", health.notificationsEnabled ? "On" : "Fix",
+                health.notificationsEnabled, v -> requestOrOpenNotificationPermission());
         st.addView(hairline());
-        addInfoRow(st, "SMS & Location", (health.smsGranted && health.locationGranted) ? "On" : "Tap above");
+        addNavRow(st, "SMS & Location", (health.smsGranted && health.locationGranted) ? "On" : "Fix",
+                health.smsGranted && health.locationGranted, v -> requestCoreRuntimePermissions());
         st.addView(hairline());
-        addInfoRow(st, "GPS Switch", health.gpsEnabled ? "On" : "Off");
+        addNavRow(st, "GPS Switch", health.gpsEnabled ? "On" : "Fix", health.gpsEnabled, v -> {
+            awaitingExternalIntent = true;
+            try {
+                startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+            } catch (Throwable t) {
+                awaitingExternalIntent = false;
+            }
+        });
         st.addView(hairline());
-        addInfoRow(st, "Family Code", cfg.getFamilyId());
+        addNavRow(st, "Device Admin", adminOk ? "Active" : "Optional", adminOk, v -> openDeviceAdminSettings());
+        st.addView(hairline());
+        addNavRow(st, "Power Menu Guard", accOk ? "Active" : "Optional", accOk, v -> openAccessibilitySettings());
         page.addView(st);
 
-        TextView adminLink = new TextView(this);
-        adminLink.setText("Admin Access (Manual Controls)");
-        adminLink.setTextColor(Color.parseColor(C_DIM));
-        adminLink.setTextSize(12);
-        adminLink.setGravity(Gravity.CENTER);
-        adminLink.setPadding(24, 40, 24, 24);
-        adminLink.setOnClickListener(v -> {
-            adminTempUnlocked = true;
-            renderTab(TAB_HOME);
-            Toast.makeText(this, "Full manual controls unlocked temporarily", Toast.LENGTH_SHORT).show();
+        // VISIBLE FAMILY ROSTER (shows Admin + all connected member devices)
+        addSectionLabel(page, "CONNECTED FAMILY");
+        LinearLayout rosterCard = groupCard();
+        addInfoRow(rosterCard, "Admin", cfg.getFamilyName() + " (" + cfg.getFamilyId() + ")");
+        String cachedJson = cfg.getFamilyRosterJson();
+        if (!cachedJson.isEmpty()) {
+            try {
+                org.json.JSONObject obj = new org.json.JSONObject(cachedJson);
+                org.json.JSONArray arr = obj.optJSONArray("members");
+                if (arr != null && arr.length() > 0) {
+                    for (int i = 0; i < arr.length(); i++) {
+                        org.json.JSONObject m = arr.optJSONObject(i);
+                        if (m == null) continue;
+                        rosterCard.addView(hairline());
+                        String id = m.optString("device_id", "");
+                        String mLabel = m.optString("label", id);
+                        String model = m.optString("model", "");
+                        boolean isMe = id.equals(cfg.getDeviceId());
+                        addInfoRow(rosterCard, isMe ? (mLabel + " (You)") : mLabel,
+                                model.isEmpty() ? "Connected" : model);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        } else {
+            rosterCard.addView(hairline());
+            addInfoRow(rosterCard, labelText + " (You)", "Connected");
+        }
+        rosterCard.addView(hairline());
+        addNavRow(rosterCard, "Refresh Family List", "Sync", true, v -> {
+            Toast.makeText(this, "Refreshing family list...", Toast.LENGTH_SHORT).show();
+            com.notrack.stealth.core.SafeExecutor.runIo("manual-roster-refresh", () -> {
+                com.notrack.stealth.remote.FirebaseTelemetryClient.fetchFamilyOverview(this);
+                runOnUiThread(() -> renderTab(TAB_HOME));
+            });
         });
-        page.addView(adminLink);
+        page.addView(rosterCard);
+
+        // CLEAN FOOTER ACTIONS
+        addSectionLabel(page, "FAMILY OPTIONS");
+        LinearLayout actions = groupCard();
+        addNavRow(actions, "Disconnect / Leave Family", "Leave", false, v -> confirmLeaveFamily(cfg));
+        actions.addView(hairline());
+        addNavRow(actions, "Admin Access (Manual Controls)", "Locked", false, v -> openAdminAccessFromMember());
+        page.addView(actions);
     }
 
     private void showJoinFamilyDialog() {

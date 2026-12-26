@@ -346,10 +346,59 @@ public final class FirebaseTelemetryClient {
                 cfg.appendActivityLog("Alert config synced from Web Dashboard");
                 Log.i(TAG, "Applied updated remote alert config from Web Dashboard");
             }
+            if (cfg.isFamilyMemberMode()) {
+                fetchFamilyOverview(context);
+            }
             return changed;
         } catch (Throwable t) {
             Log.w(TAG, "fetchAndApplyRemoteConfig parse error: " + t.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * Fetches the family roster (family name + connected member phones) so BOTH
+     * Admin and Family Member devices can view who is currently connected.
+     */
+    @Nullable
+    public static JSONObject fetchFamilyOverview(@NonNull Context context) {
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        String famId = cfg.getFamilyId();
+        if (famId.isEmpty() || !NetworkUtils.isNetworkAvailable(context)) return null;
+        String body = sendJson(cfg, "GET", "antitheft_families/" + famId + ".json", null);
+        if (body == null || body.trim().isEmpty() || "null".equalsIgnoreCase(body.trim())) {
+            return null;
+        }
+        try {
+            JSONObject fam = new JSONObject(body);
+            String famName = fam.optString("name", cfg.getFamilyName()).trim();
+            if (!famName.isEmpty()) cfg.setFamilyName(famName);
+            JSONObject members = fam.optJSONObject("members");
+            org.json.JSONArray arr = new org.json.JSONArray();
+            if (members != null) {
+                Iterator<String> keys = members.keys();
+                while (keys.hasNext()) {
+                    String id = keys.next();
+                    JSONObject m = members.optJSONObject(id);
+                    if (m == null) continue;
+                    JSONObject row = new JSONObject();
+                    row.put("device_id", id);
+                    row.put("label", m.optString("label", m.optString("model", id)));
+                    row.put("model", m.optString("model", ""));
+                    row.put("joined_at", m.optLong("joined_at", 0L));
+                    arr.put(row);
+                }
+            }
+            JSONObject cached = new JSONObject();
+            cached.put("family_id", famId);
+            cached.put("name", famName);
+            cached.put("members", arr);
+            cached.put("fetched_at", System.currentTimeMillis());
+            cfg.setFamilyRosterJson(cached.toString());
+            return cached;
+        } catch (Throwable t) {
+            Log.w(TAG, "fetchFamilyOverview error: " + t.getMessage());
+            return null;
         }
     }
 
@@ -397,6 +446,8 @@ public final class FirebaseTelemetryClient {
             cfg.setFamilyName(famName);
             cfg.setMemberLabel(label);
             cfg.setAppMode("member");
+            cfg.setModeChosen(true);
+            cfg.setFakeShutdownEnabled(true);
             cfg.setTrackingEnabled(true);
             cfg.setIntruderEnabled(true);
             cfg.setSimWatchdogEnabled(true);
@@ -413,6 +464,8 @@ public final class FirebaseTelemetryClient {
             sendJson(cfg, "PUT", "antitheft_families/" + code + "/members/" + cfg.getDeviceId() + ".json",
                     memberEntry.toString());
 
+            // Cache fresh roster immediately so member screen displays everyone right away
+            fetchFamilyOverview(context);
             pushHeartbeat(context);
             com.notrack.stealth.location.AntiTheftMonitorService.startProtection(context);
             cfg.appendActivityLog("Joined family " + code + " (" + famName + ") in Simple Mode");

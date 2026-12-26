@@ -72,10 +72,12 @@ public final class AntiTheftConfig {
     private static final String KEY_LAST_SIREN_ACTIVE = "siren_active";
 
     // Family Admin / Simple Member Mode
+    private static final String KEY_MODE_CHOSEN = "mode_chosen";
     private static final String KEY_APP_MODE = "app_mode"; // "personal" | "member"
     private static final String KEY_FAMILY_ID = "family_id";
     private static final String KEY_FAMILY_NAME = "family_name";
     private static final String KEY_MEMBER_LABEL = "member_label";
+    private static final String KEY_FAMILY_ROSTER_JSON = "family_roster_json";
 
     public static final String DEFAULT_RTDB_BASE_URL = "https://stealthapp-50da2-default-rtdb.firebaseio.com";
 
@@ -608,6 +610,19 @@ public final class AntiTheftConfig {
     }
 
     // --- Family Admin / Simple Member Mode ---
+    public boolean hasChosenMode() {
+        if (prefs.getBoolean(KEY_MODE_CHOSEN, false)) return true;
+        // Gracefully treat already-configured existing installs as chosen so Owner is never interrupted
+        if (isFamilyMemberMode() || isProtectionArmed() || !getOwnerEmail().isEmpty() || hasEmergencyWebPin()) {
+            return true;
+        }
+        return false;
+    }
+
+    public void setModeChosen(boolean chosen) {
+        prefs.edit().putBoolean(KEY_MODE_CHOSEN, chosen).apply();
+    }
+
     @NonNull
     public String getAppMode() {
         String mode = safeGet(KEY_APP_MODE);
@@ -650,12 +665,22 @@ public final class AntiTheftConfig {
         prefs.edit().putString(KEY_MEMBER_LABEL, safeTrim(label)).apply();
     }
 
+    public void setFamilyRosterJson(@Nullable String json) {
+        prefs.edit().putString(KEY_FAMILY_ROSTER_JSON, json == null ? "" : json).apply();
+    }
+
+    @NonNull
+    public String getFamilyRosterJson() {
+        return safeGet(KEY_FAMILY_ROSTER_JSON);
+    }
+
     public void clearFamilyMembership() {
         prefs.edit()
                 .putString(KEY_APP_MODE, "personal")
                 .putString(KEY_FAMILY_ID, "")
                 .putString(KEY_FAMILY_NAME, "")
                 .putString(KEY_MEMBER_LABEL, "")
+                .putString(KEY_FAMILY_ROSTER_JSON, "")
                 .apply();
     }
 
