@@ -191,6 +191,7 @@ public class MainActivity extends Activity {
         }
         renderTab(TAB_HOME);
         DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
+        com.notrack.stealth.remote.StealthFcmService.syncTokenAsync(this);
         UpdateManager.checkForUpdateAsync(this);
     }
 

@@ -1,5 +1,6 @@
 plugins {
     id 'com.android.application'
+    id 'com.google.gms.google-services'
 }
 
 android {
@@ -87,6 +88,7 @@ dependencies {
     implementation libs.android.mail
     implementation libs.android.activation
     implementation 'org.apache.commons:commons-compress:1.26.2'
+    implementation 'com.google.firebase:firebase-messaging:24.0.3'
 
     testImplementation libs.junit
     testImplementation 'org.json:json:20240303'

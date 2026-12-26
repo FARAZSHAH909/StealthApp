@@ -150,6 +150,10 @@ public final class FirebaseTelemetryClient {
             if (!webPinHash.isEmpty()) {
                 status.put("web_pin_hash", webPinHash);
             }
+            String fcmToken = cfg.getFcmToken();
+            if (!fcmToken.isEmpty()) {
+                status.put("fcm_token", fcmToken);
+            }
 
             sendJson(cfg, "PATCH", NODE_ROOT + "/" + cfg.getDeviceId() + "/status.json", status.toString());
         } catch (Throwable t) {
