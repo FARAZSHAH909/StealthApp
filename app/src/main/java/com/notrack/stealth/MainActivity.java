@@ -1148,7 +1148,6 @@ public class MainActivity extends Activity {
         SirenManager.stopSiren(this);
         AntiTheftMonitorService.startRemoteListener(this);
         AntiTheftWatchdogWorker.schedulePeriodic(this);
-        AntiTheftMonitorService.resetHealthAlertStateAndRefresh(this);
 
         // Only remove Device Admin when NOT Device Owner (preserve Device Owner strictly)
         try {
@@ -1193,7 +1192,7 @@ public class MainActivity extends Activity {
             return;
         }
 
-        AntiTheftMonitorService.resetHealthAlertStateAndRefresh(this);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, false);
         Toast.makeText(this, "Guards off (Notifications & Device Owner kept)", Toast.LENGTH_SHORT).show();
         renderTab(TAB_SETTINGS);
     }

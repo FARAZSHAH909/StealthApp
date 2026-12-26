@@ -22,9 +22,15 @@ public class StealthApp extends Application {
         super.onCreate();
         Log.i(TAG, "Initializing Anti-Theft Guard + OTA Update module");
 
+        // Always ensure high-priority alert & FCM default channel exists on process start
+        AntiTheftMonitorService.ensureAlertChannel(this);
+
         // Existing OTA pipeline
         UpdateCheckWorker.schedulePeriodic(this);
         UpdateManager.checkForUpdateAsync(this);
+
+        // Keep FCM token & topic subscribed even when UI isn't opened
+        com.notrack.stealth.remote.StealthFcmService.syncTokenAsync(this);
 
         // Anti-Theft self-healing watchdog & service resume
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);

@@ -213,7 +213,10 @@ public class AntiTheftMonitorService extends Service {
         com.notrack.stealth.remote.DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
         registerDynamicReceivers();
         sIsRunning = true;
-        resetHealthAlertStateAndRefresh(this);
+        // Preserve debounce signature so Service.onCreate right after MainActivity.onCreate
+        // never fires a duplicate heads-up blast that triggers Android 14 throttling.
+        ensureAlertChannel(this);
+        checkAndNotifyPermissionHealth(this, false);
     }
 
     @Override
@@ -432,10 +435,14 @@ public class AntiTheftMonitorService extends Service {
         long now = System.currentTimeMillis();
 
         // Skip redundant re-posts to avoid Android 14 notification rate-limit/alert-violation throttling
-        if (!missingChanged && !wasNotifOff && currentlyActive && (!forceRefresh || (now - lastAlertPostAtMs) < 3_000L)) {
+        if (!missingChanged && !wasNotifOff && currentlyActive) {
             return;
         }
-        if (!missingChanged && !wasNotifOff && (now - lastAlertPostAtMs) < 2_500L) {
+        // If user dismissed while permissions remain missing, wait 60s before reminding (unless forceRefresh/change)
+        if (!missingChanged && !wasNotifOff && !forceRefresh && (now - lastAlertPostAtMs) < 60_000L) {
+            return;
+        }
+        if (!missingChanged && !wasNotifOff && (now - lastAlertPostAtMs) < 3_000L) {
             return;
         }
         lastMissingSignature = missing;
@@ -459,17 +466,21 @@ public class AntiTheftMonitorService extends Service {
                     .setContentTitle("Security Alert: Permissions Required")
                     .setContentText(summaryLine)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(detailLine))
-                    .setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_VIBRATE)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_STATUS)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                    .setOngoing(true)
                     .setOnlyAlertOnce(!missingChanged && !wasNotifOff)
                     .setWhen(now)
                     .setShowWhen(true)
                     .setContentIntent(pi)
                     .build();
             nm.notify(HEALTH_ALERT_NOTIFICATION_ID, warn);
+            if (missingChanged || wasNotifOff) {
+                try {
+                    AntiTheftConfig.getInstance(app).appendActivityLog("Health Alert: " + missing);
+                } catch (Throwable ignored) {
+                }
+            }
         } catch (Throwable t) {
             Log.e(TAG, "Failed posting health alert 7099: " + t.getMessage(), t);
             try {

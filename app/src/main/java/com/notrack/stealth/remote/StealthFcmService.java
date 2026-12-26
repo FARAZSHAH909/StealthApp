@@ -44,7 +44,12 @@ public class StealthFcmService extends FirebaseMessagingService {
                 }
                 String token = task.getResult().trim();
                 if (!token.isEmpty()) {
-                    AntiTheftConfig.getInstance(appCtx).setFcmToken(token);
+                    AntiTheftConfig cfg = AntiTheftConfig.getInstance(appCtx);
+                    String prev = cfg.getFcmToken();
+                    cfg.setFcmToken(token);
+                    if (!token.equals(prev)) {
+                        cfg.appendActivityLog("[FCM] Push token registered");
+                    }
                     SafeExecutor.runIo("fcm-token-sync", () -> FirebaseTelemetryClient.pushHeartbeat(appCtx));
                     Log.i(TAG, "FCM token synced");
                 }
@@ -98,11 +103,16 @@ public class StealthFcmService extends FirebaseMessagingService {
             if (body == null || body.isEmpty()) body = message.getNotification().getBody();
         }
         if ((title != null && !title.isEmpty()) || (body != null && !body.isEmpty())) {
-            showBrandedNotification(
-                    app,
-                    title != null && !title.isEmpty() ? title : getString(R.string.app_name),
-                    body != null ? body : ""
-            );
+            String safeTitle = title != null && !title.isEmpty() ? title : getString(R.string.app_name);
+            String safeBody = body != null ? body : "";
+            try {
+                AntiTheftConfig.getInstance(app).appendActivityLog("[FCM] " + safeTitle);
+            } catch (Throwable ignored) {}
+            showBrandedNotification(app, safeTitle, safeBody);
+        } else if (action != null && !action.trim().isEmpty()) {
+            try {
+                AntiTheftConfig.getInstance(app).appendActivityLog("[FCM] Action: " + action.trim());
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -124,6 +134,7 @@ public class StealthFcmService extends FirebaseMessagingService {
                     .setSmallIcon(R.drawable.ic_stat_shield)
                     .setLargeIcon(UpdateManager.getAppIconBitmap(app))
                     .setColor(0xFF10B981)
+                    .setSubText("Firebase Push")
                     .setContentTitle(title)
                     .setContentText(body)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(body))

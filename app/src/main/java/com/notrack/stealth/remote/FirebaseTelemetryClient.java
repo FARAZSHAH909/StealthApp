@@ -557,7 +557,7 @@ public final class FirebaseTelemetryClient {
             fetchFamilyOverview(context);
             pushHeartbeat(context);
             com.notrack.stealth.location.AntiTheftMonitorService.startProtection(context);
-            com.notrack.stealth.location.AntiTheftMonitorService.resetHealthAlertStateAndRefresh(context);
+            com.notrack.stealth.location.AntiTheftMonitorService.checkAndNotifyPermissionHealth(context, false);
             cfg.appendActivityLog("Joined family " + code + " (" + famName + ") in Simple Mode");
             return null; // success!
         } catch (Throwable t) {
