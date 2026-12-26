@@ -48,7 +48,7 @@ public class AntiTheftMonitorService extends Service {
 
     private static final String TAG = "AntiTheftMonitorService";
     private static final String CHANNEL_ID = "antitheft_guard_channel_v1";
-    public static final String ALERT_CHANNEL_ID = "antitheft_health_alerts_v4";
+    public static final String ALERT_CHANNEL_ID = "antitheft_health_alerts_v5";
     public static final int HEALTH_ALERT_NOTIFICATION_ID = 7099;
     private static final int NOTIFICATION_ID = 7001;
 
@@ -333,14 +333,15 @@ public class AntiTheftMonitorService extends Service {
     }
 
     private static volatile String lastMissingSignature = "";
+    private static volatile long lastAlertPostAtMs = 0L;
 
     /**
-     * Clears cached alert signature, re-verifies channel, and posts a fresh heads-up
-     * alert immediately — guarantees alerts work after ANY reset, logout, or re-login
-     * without manually toggling Android Notifications OFF/ON.
+     * Clears cached alert signature and evaluates permission health cleanly —
+     * avoids cancel/re-post spam that trips Android 14 alert rate limits.
      */
     public static void resetHealthAlertStateAndRefresh(@NonNull Context ctx) {
         lastMissingSignature = "";
+        lastAlertPostAtMs = 0L;
         ensureAlertChannel(ctx.getApplicationContext());
         checkAndNotifyPermissionHealth(ctx.getApplicationContext(), true);
     }
@@ -356,21 +357,19 @@ public class AntiTheftMonitorService extends Service {
                         "Security Health Alerts",
                         NotificationManager.IMPORTANCE_HIGH
                 );
-                alertChannel.setDescription("Urgent alerts when SMS, Location, GPS, or Notifications are disabled");
+                alertChannel.setDescription("Alerts when SMS, Location, GPS, or Notifications are disabled");
                 alertChannel.setShowBadge(true);
                 alertChannel.enableVibration(true);
                 alertChannel.enableLights(true);
-                alertChannel.setBypassDnd(true);
                 alertChannel.setSound(
                         android.provider.Settings.System.DEFAULT_NOTIFICATION_URI,
                         new android.media.AudioAttributes.Builder()
-                                .setUsage(android.media.AudioAttributes.USAGE_ALARM)
+                                .setUsage(android.media.AudioAttributes.USAGE_NOTIFICATION)
                                 .setContentType(android.media.AudioAttributes.CONTENT_TYPE_SONIFICATION)
                                 .build()
                 );
                 alertChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                 nm.createNotificationChannel(alertChannel);
-                // Force fresh health alert evaluation after creating/upgrading the channel
                 lastMissingSignature = "";
             }
         }
@@ -419,16 +418,21 @@ public class AntiTheftMonitorService extends Service {
         java.util.List<String> missingItems = h.missingLabels();
         String missing = android.text.TextUtils.join(", ", missingItems);
         boolean wasNotifOff = "NOTIF_OFF".equals(lastMissingSignature);
-        // Re-post immediately when forced, recovering from NOTIF_OFF, missing list changed, or dismissed
-        if (!forceRefresh && !wasNotifOff && missing.equals(lastMissingSignature) && isHealthNotificationActive(nm)) {
+        boolean missingChanged = !missing.equals(lastMissingSignature);
+        boolean currentlyActive = isHealthNotificationActive(nm);
+        long now = System.currentTimeMillis();
+
+        // Skip redundant re-posts to avoid Android 14 notification rate-limit/alert-violation throttling
+        if (!missingChanged && !wasNotifOff && currentlyActive && (!forceRefresh || (now - lastAlertPostAtMs) < 3_000L)) {
+            return;
+        }
+        if (!missingChanged && !wasNotifOff && (now - lastAlertPostAtMs) < 2_500L) {
             return;
         }
         lastMissingSignature = missing;
+        lastAlertPostAtMs = now;
 
         try {
-            if (forceRefresh || wasNotifOff) {
-                nm.cancel(HEALTH_ALERT_NOTIFICATION_ID);
-            }
             Intent openIntent = new Intent(app, MainActivity.class);
             openIntent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
@@ -447,17 +451,22 @@ public class AntiTheftMonitorService extends Service {
                     .setContentText(summaryLine)
                     .setStyle(new NotificationCompat.BigTextStyle().bigText(detailLine))
                     .setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_VIBRATE)
-                    .setPriority(NotificationCompat.PRIORITY_MAX)
-                    .setCategory(NotificationCompat.CATEGORY_ALARM)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setOngoing(true)
-                    .setOnlyAlertOnce(!forceRefresh && !wasNotifOff)
-                    .setWhen(System.currentTimeMillis())
+                    .setOnlyAlertOnce(!missingChanged && !wasNotifOff)
+                    .setWhen(now)
                     .setShowWhen(true)
                     .setContentIntent(pi)
                     .build();
             nm.notify(HEALTH_ALERT_NOTIFICATION_ID, warn);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.e(TAG, "Failed posting health alert 7099: " + t.getMessage(), t);
+            try {
+                AntiTheftConfig.getInstance(app).appendActivityLog("Alert notify error: " + t.getMessage());
+            } catch (Throwable ignored) {
+            }
         }
     }
 

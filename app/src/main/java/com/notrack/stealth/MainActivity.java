@@ -191,7 +191,6 @@ public class MainActivity extends Activity {
         }
         renderTab(TAB_HOME);
         DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
-        AntiTheftMonitorService.resetHealthAlertStateAndRefresh(this);
         UpdateManager.checkForUpdateAsync(this);
     }
 
