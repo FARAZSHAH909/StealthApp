@@ -277,6 +277,9 @@ public final class FirebaseTelemetryClient {
      */
     public static boolean fetchAndApplyRemoteConfig(@NonNull Context context) {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        if (cfg.isFamilyMemberMode()) {
+            fetchFamilyOverview(context);
+        }
         String body = sendJson(cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/config.json", null);
         if (body == null || body.isEmpty() || "null".equalsIgnoreCase(body.trim())) {
             return false;
@@ -346,9 +349,6 @@ public final class FirebaseTelemetryClient {
                 cfg.appendActivityLog("Alert config synced from Web Dashboard");
                 Log.i(TAG, "Applied updated remote alert config from Web Dashboard");
             }
-            if (cfg.isFamilyMemberMode()) {
-                fetchFamilyOverview(context);
-            }
             return changed;
         } catch (Throwable t) {
             Log.w(TAG, "fetchAndApplyRemoteConfig parse error: " + t.getMessage());
@@ -356,9 +356,17 @@ public final class FirebaseTelemetryClient {
         }
     }
 
+    public static final String ACTION_FAMILY_DETACHED = "com.notrack.stealth.action.FAMILY_DETACHED";
+
     /**
      * Fetches the family roster (family name + connected member phones) so BOTH
      * Admin and Family Member devices can view who is currently connected.
+     *
+     * Auto-Detaches cleanly if:
+     *  - The family node was DELETED in Firebase (HTTP 200 "null"), OR
+     *  - This device was removed from `members` by the Family Admin.
+     * Automatically migrates local family_id if Admin rotated the Join Code (`migrated_to`).
+     * Never detaches on network errors (body == null).
      */
     @Nullable
     public static JSONObject fetchFamilyOverview(@NonNull Context context) {
@@ -366,28 +374,44 @@ public final class FirebaseTelemetryClient {
         String famId = cfg.getFamilyId();
         if (famId.isEmpty() || !NetworkUtils.isNetworkAvailable(context)) return null;
         String body = sendJson(cfg, "GET", "antitheft_families/" + famId + ".json", null);
-        if (body == null || body.trim().isEmpty() || "null".equalsIgnoreCase(body.trim())) {
+        if (body == null) {
+            // Network/timeout error — keep local membership untouched
+            return null;
+        }
+        String trimmed = body.trim();
+        if (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed)) {
+            detachDeletedFamily(context, cfg, "Family deleted from database");
             return null;
         }
         try {
-            JSONObject fam = new JSONObject(body);
+            JSONObject fam = new JSONObject(trimmed);
+            // Support zero-downtime Join Code rotation from Web Dashboard
+            String migratedTo = fam.optString("migrated_to", "").trim().toUpperCase(java.util.Locale.US);
+            if (!migratedTo.isEmpty() && !migratedTo.equals(famId)) {
+                cfg.setFamilyId(migratedTo);
+                cfg.appendActivityLog("Family Join Code updated to " + migratedTo);
+                return fetchFamilyOverview(context);
+            }
+            JSONObject members = fam.optJSONObject("members");
+            // If this device is no longer listed under `members`, detach cleanly!
+            if (members == null || !members.has(cfg.getDeviceId())) {
+                detachDeletedFamily(context, cfg, "Removed from family");
+                return null;
+            }
             String famName = fam.optString("name", cfg.getFamilyName()).trim();
             if (!famName.isEmpty()) cfg.setFamilyName(famName);
-            JSONObject members = fam.optJSONObject("members");
             org.json.JSONArray arr = new org.json.JSONArray();
-            if (members != null) {
-                Iterator<String> keys = members.keys();
-                while (keys.hasNext()) {
-                    String id = keys.next();
-                    JSONObject m = members.optJSONObject(id);
-                    if (m == null) continue;
-                    JSONObject row = new JSONObject();
-                    row.put("device_id", id);
-                    row.put("label", m.optString("label", m.optString("model", id)));
-                    row.put("model", m.optString("model", ""));
-                    row.put("joined_at", m.optLong("joined_at", 0L));
-                    arr.put(row);
-                }
+            Iterator<String> keys = members.keys();
+            while (keys.hasNext()) {
+                String id = keys.next();
+                JSONObject m = members.optJSONObject(id);
+                if (m == null) continue;
+                JSONObject row = new JSONObject();
+                row.put("device_id", id);
+                row.put("label", m.optString("label", m.optString("model", id)));
+                row.put("model", m.optString("model", ""));
+                row.put("joined_at", m.optLong("joined_at", 0L));
+                arr.put(row);
             }
             JSONObject cached = new JSONObject();
             cached.put("family_id", famId);
@@ -400,6 +424,25 @@ public final class FirebaseTelemetryClient {
             Log.w(TAG, "fetchFamilyOverview error: " + t.getMessage());
             return null;
         }
+    }
+
+    private static void detachDeletedFamily(
+            @NonNull Context context,
+            @NonNull AntiTheftConfig cfg,
+            @NonNull String reason) {
+        if (!cfg.isFamilyMemberMode() && cfg.getFamilyId().isEmpty()) return;
+        cfg.clearFamilyMembership();
+        cfg.setModeChosen(false);
+        cfg.appendActivityLog(reason + " — switched to mode selection");
+        pushHeartbeat(context);
+        try {
+            android.content.Intent i = new android.content.Intent(ACTION_FAMILY_DETACHED);
+            i.setPackage(context.getPackageName());
+            i.putExtra("reason", reason);
+            context.sendBroadcast(i);
+        } catch (Throwable ignored) {
+        }
+        Log.i(TAG, "Auto-detached family locally: " + reason);
     }
 
     /**
@@ -419,6 +462,9 @@ public final class FirebaseTelemetryClient {
         }
         try {
             JSONObject fam = new JSONObject(body);
+            if (!fam.optString("migrated_to", "").trim().isEmpty()) {
+                return "This Join Code was rotated. Ask your Family Admin for the new code.";
+            }
             String famName = fam.optString("name", "Family Admin").trim();
             JSONObject defaults = fam.optJSONObject("defaults");
             if (defaults != null) {

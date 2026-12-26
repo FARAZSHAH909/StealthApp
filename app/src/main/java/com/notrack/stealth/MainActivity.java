@@ -102,6 +102,16 @@ public class MainActivity extends Activity {
     private final android.content.BroadcastReceiver liveLocationReceiver = new android.content.BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            if (intent != null && com.notrack.stealth.remote.FirebaseTelemetryClient.ACTION_FAMILY_DETACHED.equals(intent.getAction())) {
+                forceShowWelcome = true;
+                adminTempUnlocked = false;
+                String reason = intent.getStringExtra("reason");
+                Toast.makeText(MainActivity.this,
+                        (reason != null ? reason : "Family disconnected") + " — choose mode again",
+                        Toast.LENGTH_LONG).show();
+                renderTab(TAB_HOME);
+                return;
+            }
             checkHealthAndRefreshIfChanged();
         }
     };
@@ -188,7 +198,12 @@ public class MainActivity extends Activity {
                 android.content.IntentFilter f = new android.content.IntentFilter();
                 f.addAction(android.location.LocationManager.PROVIDERS_CHANGED_ACTION);
                 f.addAction(android.location.LocationManager.MODE_CHANGED_ACTION);
-                registerReceiver(liveLocationReceiver, f);
+                f.addAction(com.notrack.stealth.remote.FirebaseTelemetryClient.ACTION_FAMILY_DETACHED);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(liveLocationReceiver, f, Context.RECEIVER_NOT_EXPORTED);
+                } else {
+                    registerReceiver(liveLocationReceiver, f);
+                }
                 liveReceiverRegistered = true;
             } catch (Throwable ignored) {
             }
@@ -1544,11 +1559,15 @@ public class MainActivity extends Activity {
         boolean allReady = health.allOk() && cfg.isProtectionArmed();
         List<String> missingHealth = health.missingLabels();
 
-        // Trigger background refresh of family roster once per render if online
+        // Trigger background refresh of family roster & detect deleted family / removal immediately
         com.notrack.stealth.core.SafeExecutor.runIo("refresh-family-roster", () -> {
             org.json.JSONObject fresh = com.notrack.stealth.remote.FirebaseTelemetryClient.fetchFamilyOverview(this);
-            if (fresh != null) {
-                // Roster cached for next draw; only refresh quietly without resetting scroll/focus
+            if (fresh == null && !AntiTheftConfig.getInstance(this).isFamilyMemberMode()) {
+                runOnUiThread(() -> {
+                    forceShowWelcome = true;
+                    adminTempUnlocked = false;
+                    renderTab(TAB_HOME);
+                });
             }
         });
 
