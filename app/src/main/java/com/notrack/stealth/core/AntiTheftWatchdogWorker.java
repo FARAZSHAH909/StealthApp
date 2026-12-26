@@ -51,6 +51,7 @@ public class AntiTheftWatchdogWorker extends Worker {
             if (cfg.isProtectionArmed()) {
                 SimMonitorManager.checkAndAlertIfChanged(ctx);
             }
+            AntiTheftMonitorService.checkAndNotifyPermissionHealth(ctx, false);
             if (NetworkUtils.isNetworkAvailable(ctx)) {
                 EmailAlertSender.flushPendingQueue(ctx);
             }

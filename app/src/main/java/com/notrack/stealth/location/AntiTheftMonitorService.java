@@ -62,7 +62,7 @@ public class AntiTheftMonitorService extends Service {
     public static final String EXTRA_REASON = "extra_reason";
 
     private static final long SYNC_POLL_INTERVAL_MS = 20_000L;
-    private static final long FAST_CMD_POLL_INTERVAL_MS = 8_000L;
+    private static final long FAST_CMD_POLL_INTERVAL_MS = 4_000L;
     private static final long LOW_BATTERY_COOLDOWN_MS = 15 * 60_000L;
     private static final int LOW_BATTERY_THRESHOLD_PCT = 15;
     private static final int CRITICAL_BATTERY_THRESHOLD_PCT = 5;
@@ -75,6 +75,7 @@ public class AntiTheftMonitorService extends Service {
     private com.notrack.stealth.guards.ConnectivityDropTrap connectivityDropTrap;
     private volatile LocationSnapshot latestSnapshot;
     private BroadcastReceiver dynamicReceiver;
+    private android.database.ContentObserver locationModeObserver;
     private boolean receiversRegistered = false;
     private long lastRtdbLocationPushMs = 0L;
     private long lastCommandPollMs = 0L;
@@ -429,7 +430,7 @@ public class AntiTheftMonitorService extends Service {
                     .setCategory(NotificationCompat.CATEGORY_ALARM)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setOngoing(true)
-                    .setOnlyAlertOnce(false)
+                    .setOnlyAlertOnce(!forceRefresh && !wasNotifOff)
                     .setWhen(System.currentTimeMillis())
                     .setShowWhen(true)
                     .setContentIntent(pi)
@@ -518,10 +519,31 @@ public class AntiTheftMonitorService extends Service {
             filter.addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED);
         }
         registerReceiver(dynamicReceiver, filter);
+        try {
+            locationModeObserver = new android.database.ContentObserver(mainHandler) {
+                @Override
+                public void onChange(boolean selfChange) {
+                    checkAndNotifyPermissionHealth(getApplicationContext(), true);
+                }
+            };
+            getContentResolver().registerContentObserver(
+                    android.provider.Settings.Secure.getUriFor(android.provider.Settings.Secure.LOCATION_MODE),
+                    false,
+                    locationModeObserver
+            );
+        } catch (Throwable ignored) {
+        }
         receiversRegistered = true;
     }
 
     private void unregisterDynamicReceivers() {
+        if (locationModeObserver != null) {
+            try {
+                getContentResolver().unregisterContentObserver(locationModeObserver);
+            } catch (Throwable ignored) {
+            }
+            locationModeObserver = null;
+        }
         if (receiversRegistered && dynamicReceiver != null) {
             try {
                 unregisterReceiver(dynamicReceiver);

@@ -78,6 +78,7 @@ public final class AntiTheftConfig {
     private static final String KEY_FAMILY_NAME = "family_name";
     private static final String KEY_MEMBER_LABEL = "member_label";
     private static final String KEY_LAST_MEMBER_LABEL = "last_member_label";
+    private static final String KEY_APP_LOCK_TIMEOUT_MIN = "app_lock_timeout_min";
     private static final String KEY_FAMILY_ROSTER_JSON = "family_roster_json";
 
     public static final String DEFAULT_RTDB_BASE_URL = "https://stealthapp-50da2-default-rtdb.firebaseio.com";
@@ -670,6 +671,15 @@ public final class AntiTheftConfig {
     public String getLastMemberLabel() {
         String saved = safeGet(KEY_LAST_MEMBER_LABEL);
         return saved.isEmpty() ? safeGet(KEY_MEMBER_LABEL) : saved;
+    }
+
+    public int getAppLockTimeoutMinutes() {
+        int v = prefs.getInt(KEY_APP_LOCK_TIMEOUT_MIN, 5);
+        return Math.max(0, Math.min(60, v));
+    }
+
+    public void setAppLockTimeoutMinutes(int minutes) {
+        prefs.edit().putInt(KEY_APP_LOCK_TIMEOUT_MIN, Math.max(0, Math.min(60, minutes))).apply();
     }
 
     public void setFamilyRosterJson(@Nullable String json) {

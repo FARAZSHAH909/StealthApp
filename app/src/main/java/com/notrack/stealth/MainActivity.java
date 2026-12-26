@@ -86,6 +86,7 @@ public class MainActivity extends Activity {
     private static final String C_WARN_BORDER = "#78350F";
     private static final String C_WARN_TEXT = "#FBBF24";
 
+    private static long sLastUnlockedAtMs = 0L;
     private int currentTab = TAB_HOME;
     private boolean sessionAuthenticated = false;
     private boolean awaitingAppUnlock = false;
@@ -189,7 +190,7 @@ public class MainActivity extends Activity {
         }
         renderTab(TAB_HOME);
         DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
-        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, true);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, false);
         UpdateManager.checkForUpdateAsync(this);
     }
 
@@ -198,7 +199,7 @@ public class MainActivity extends Activity {
         super.onResume();
         UpdateManager.setActivityInForeground(true);
         DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
-        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, true);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, false);
         lastUiHealthSig = com.notrack.stealth.core.PermissionHealthHelper.check(this).missingLabels().toString();
         liveHealthHandler.removeCallbacks(liveHealthTick);
         liveHealthHandler.postDelayed(liveHealthTick, 1500L);
@@ -222,6 +223,7 @@ public class MainActivity extends Activity {
         if (awaitingExternalIntent) {
             awaitingExternalIntent = false;
             sessionAuthenticated = true;
+            sLastUnlockedAtMs = System.currentTimeMillis();
             renderTab(currentTab);
             return;
         }
@@ -244,14 +246,26 @@ public class MainActivity extends Activity {
             liveReceiverRegistered = false;
         }
         if (!awaitingAppUnlock && !awaitingExternalIntent) {
-            sessionAuthenticated = false;
+            int timeoutMin = AntiTheftConfig.getInstance(this).getAppLockTimeoutMinutes();
+            if (timeoutMin == 0) {
+                sessionAuthenticated = false;
+            }
         }
         super.onPause();
     }
 
     private boolean shouldRequireAppUnlock() {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
-        return cfg.isProtectionArmed() && isDeviceScreenLockSet() && !sessionAuthenticated;
+        if (!cfg.isProtectionArmed() || !isDeviceScreenLockSet()) return false;
+        int timeoutMin = cfg.getAppLockTimeoutMinutes();
+        if (timeoutMin > 0 && sLastUnlockedAtMs > 0L) {
+            long elapsed = System.currentTimeMillis() - sLastUnlockedAtMs;
+            if (elapsed < timeoutMin * 60_000L) {
+                sessionAuthenticated = true;
+                return false;
+            }
+        }
+        return !sessionAuthenticated;
     }
 
     private void promptAppUnlock() {
@@ -274,6 +288,7 @@ public class MainActivity extends Activity {
             awaitingAppUnlock = false;
             if (resultCode == RESULT_OK) {
                 sessionAuthenticated = true;
+                sLastUnlockedAtMs = System.currentTimeMillis();
                 renderTab(currentTab);
             } else {
                 finish();
@@ -755,6 +770,38 @@ public class MainActivity extends Activity {
         }
         intCard.addView(row);
         page.addView(intCard);
+
+        // 2B. App Unlock Timeout Duration (prevents annoying password prompt on every switch)
+        addSectionLabel(page, "APP LOCK TIMEOUT");
+        LinearLayout lockCard = groupCard();
+        lockCard.setPadding(24, 24, 24, 24);
+        LinearLayout lockRow = new LinearLayout(this);
+        lockRow.setOrientation(LinearLayout.HORIZONTAL);
+        int[] lockOpts = {0, 1, 5, 15, 30};
+        String[] lockLabels = {"Always", "1m", "5m", "15m", "30m"};
+        for (int i = 0; i < lockOpts.length; i++) {
+            final int mins = lockOpts[i];
+            boolean selected = cfg.getAppLockTimeoutMinutes() == mins;
+            Button b = new Button(this);
+            b.setText(lockLabels[i]);
+            b.setAllCaps(false);
+            b.setTextSize(12);
+            b.setTypeface(selected ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+            b.setTextColor(Color.parseColor(selected ? "#0D0D0F" : C_MUTED));
+            b.setBackground(rounded(selected ? "#FFFFFF" : C_BG, C_BORDER, 12, selected ? 0 : 1));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lp.setMargins(4, 0, 4, 0);
+            b.setLayoutParams(lp);
+            b.setOnClickListener(v -> {
+                cfg.setAppLockTimeoutMinutes(mins);
+                sLastUnlockedAtMs = System.currentTimeMillis();
+                Toast.makeText(this, mins == 0 ? "App lock: Every open" : "App lock timeout: " + mins + " min", Toast.LENGTH_SHORT).show();
+                renderTab(TAB_SETTINGS);
+            });
+            lockRow.addView(b);
+        }
+        lockCard.addView(lockRow);
+        page.addView(lockCard);
 
         // 3. Remote Wipe Control (Alert email, phone, Apps Script URL & SMS PIN are managed from the Web Map Dashboard)
         addSectionLabel(page, "REMOTE WIPE");
@@ -1375,7 +1422,7 @@ public class MainActivity extends Activity {
                 return;
             }
         }
-        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, true);
+        AntiTheftMonitorService.checkAndNotifyPermissionHealth(this, false);
         renderTab(currentTab);
     }
 
@@ -1642,12 +1689,28 @@ public class MainActivity extends Activity {
             }
         });
 
-        // PROACTIVE TOP ALERT BANNER whenever ANY permission/switch is OFF
+        // PROACTIVE TOP ALERT BANNER whenever ANY permission/switch is OFF (whole card clickable!)
         if (!health.allOk()) {
             LinearLayout banner = new LinearLayout(this);
             banner.setOrientation(LinearLayout.VERTICAL);
             banner.setBackground(rounded(C_WARN_BG, C_WARN_BORDER, 22, 2));
-            banner.setPadding(34, 28, 34, 28);
+            banner.setPadding(36, 32, 36, 32);
+            banner.setClickable(true);
+            banner.setFocusable(true);
+            banner.setOnClickListener(v -> {
+                if (!health.notificationsEnabled) {
+                    requestOrOpenNotificationPermission();
+                } else if (!health.smsGranted || !health.locationGranted) {
+                    requestCoreRuntimePermissions();
+                } else if (!health.gpsEnabled) {
+                    awaitingExternalIntent = true;
+                    try {
+                        startActivity(new Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS));
+                    } catch (Throwable t) {
+                        awaitingExternalIntent = false;
+                    }
+                }
+            });
             LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
             blp.setMargins(0, 0, 0, 18);
@@ -1661,7 +1724,7 @@ public class MainActivity extends Activity {
             banner.addView(bTitle);
 
             TextView bSub = new TextView(this);
-            bSub.setText("Tap below to turn everything back ON so your phone stays protected.");
+            bSub.setText("Tap anywhere here to fix and restore protection.");
             bSub.setTextColor(Color.parseColor("#FDE68A"));
             bSub.setTextSize(12);
             bSub.setPadding(0, 6, 0, 0);
@@ -1920,19 +1983,21 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    @SuppressLint("ClickableViewAccessibility")
     private void addNavRow(LinearLayout parent, String title, String value, boolean ok, View.OnClickListener onClick) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setPadding(40, 34, 34, 34);
+        row.setPadding(42, 42, 38, 42);
+        row.setMinimumHeight(140);
         row.setClickable(true);
         row.setFocusable(true);
-        try {
-            android.util.TypedValue outValue = new android.util.TypedValue();
-            getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outValue, true);
-            row.setBackgroundResource(outValue.resourceId);
-        } catch (Throwable ignored) {
-        }
+        android.graphics.drawable.StateListDrawable sld = new android.graphics.drawable.StateListDrawable();
+        android.graphics.drawable.ColorDrawable pressedBg = new android.graphics.drawable.ColorDrawable(Color.parseColor("#27272A"));
+        android.graphics.drawable.ColorDrawable normalBg = new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT);
+        sld.addState(new int[]{android.R.attr.state_pressed}, pressedBg);
+        sld.addState(new int[]{}, normalBg);
+        row.setBackground(sld);
         row.setOnClickListener(onClick);
 
         TextView t = new TextView(this);
