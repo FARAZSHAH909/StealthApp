@@ -49,7 +49,8 @@ public final class PasswordCrypto {
             spec.clearPassword();
             return toHex(hash);
         } catch (NoSuchAlgorithmException | InvalidKeySpecException e) {
-            return sha256Fallback(secret, hexSalt);
+            // Security hardening (AND-10): fail closed rather than downgrading to single-pass SHA-256
+            throw new IllegalStateException("PBKDF2WithHmacSHA256 unavailable", e);
         }
     }
 
@@ -65,17 +66,6 @@ public final class PasswordCrypto {
         byte[] a = computed.getBytes(StandardCharsets.UTF_8);
         byte[] b = storedHash.getBytes(StandardCharsets.UTF_8);
         return MessageDigest.isEqual(a, b);
-    }
-
-    private static String sha256Fallback(String secret, String salt) {
-        try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            md.update(salt.getBytes(StandardCharsets.UTF_8));
-            byte[] digest = md.digest(secret.getBytes(StandardCharsets.UTF_8));
-            return toHex(digest);
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 unavailable", e);
-        }
     }
 
     private static String toHex(byte[] bytes) {

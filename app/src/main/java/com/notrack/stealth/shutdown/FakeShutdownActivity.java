@@ -79,6 +79,16 @@ public class FakeShutdownActivity extends Activity {
     private boolean awaitingDeviceCredential = false;
 
     public static void launch(@NonNull Context context) {
+        // Security hardening (AND-14): prevent self-lockout if neither system Screen Lock nor backup PIN exists
+        AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
+        KeyguardManager km = (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
+        boolean hasDeviceLock = km != null && km.isDeviceSecure();
+        if (!hasDeviceLock && !cfg.hasUnlockPin()) {
+            Toast.makeText(context.getApplicationContext(),
+                    "Set a phone Screen Lock or Backup PIN before enabling Fake Shutdown.",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
         Intent intent = new Intent(context.getApplicationContext(), FakeShutdownActivity.class);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
                 | Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -156,6 +166,7 @@ public class FakeShutdownActivity extends Activity {
                 WindowManager.LayoutParams.FLAG_FULLSCREEN
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
                         | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                        | WindowManager.LayoutParams.FLAG_SECURE
         );
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             WindowManager.LayoutParams attrs = getWindow().getAttributes();

@@ -315,14 +315,13 @@ public class UpdateManager {
                 File patchFile = new File(dir, "update.patch");
                 File oldApk = new File(appCtx.getApplicationInfo().sourceDir);
                 if (oldApk.exists() && downloadFileSimple(info.patchUrl, patchFile)) {
-                    boolean patchHashOk = info.patchSha256 == null || info.patchSha256.trim().isEmpty()
-                            || info.patchSha256.trim().equalsIgnoreCase(UpdateDownloadService.calculateSha256(patchFile));
+                    boolean patchHashOk = info.patchSha256 != null && !info.patchSha256.trim().isEmpty()
+                            && info.patchSha256.trim().equalsIgnoreCase(UpdateDownloadService.calculateSha256(patchFile));
                     if (patchHashOk) {
                         if (finalApk.exists()) finalApk.delete();
                         if (BsPatchHelper.applyPatch(oldApk, patchFile, finalApk)
                                 && isVerifiedApk(appCtx, finalApk, info.serverVersionCode, info.sha256)) {
                             patchFile.delete();
-                            finalApk.setReadable(true, false);
                             try {
                                 com.notrack.stealth.config.AntiTheftConfig.getInstance(appCtx)
                                         .appendActivityLog("Delta patch applied silently (v" + info.serverVersionName + ")");
@@ -338,7 +337,6 @@ public class UpdateManager {
             // 2. Fallback to full APK download
             File downloaded = downloadApkInternal(appCtx, info.apkUrl, null);
             if (downloaded != null && isVerifiedApk(appCtx, downloaded, info.serverVersionCode, info.sha256)) {
-                downloaded.setReadable(true, false);
                 SessionInstallerHelper.installApkViaSession(appCtx, downloaded);
             } else {
                 Log.w(TAG, "Headless silent update failed verification; falling back to tap notification");
@@ -350,7 +348,20 @@ public class UpdateManager {
         }
     }
 
+    /** Allowlist of approved HTTPS hosts for OTA APKs, patches, and redirects (AND-06). */
+    public static boolean isAllowedDownloadUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        String u = rawUrl.trim();
+        return u.startsWith("https://github.com/")
+                || u.startsWith("https://objects.githubusercontent.com/")
+                || u.startsWith("https://release-assets.githubusercontent.com/");
+    }
+
     private static boolean downloadFileSimple(String fileUrl, File dest) {
+        if (!isAllowedDownloadUrl(fileUrl)) {
+            Log.w(TAG, "Blocked unapproved delta patch host: " + fileUrl);
+            return false;
+        }
         HttpURLConnection conn = null;
         try {
             if (dest.exists()) dest.delete();
@@ -362,16 +373,18 @@ public class UpdateManager {
                 conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile)");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(30000);
-                conn.setInstanceFollowRedirects(true);
+                conn.setInstanceFollowRedirects(false);
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
-                    if (loc != null && !loc.isEmpty()) {
+                    if (loc != null && isAllowedDownloadUrl(loc)) {
                         url = new URL(loc);
                         conn.disconnect();
                         hops++;
                         continue;
                     }
+                    Log.w(TAG, "Blocked unapproved redirect host");
+                    return false;
                 }
                 if (code != 200) return false;
                 break;
@@ -396,15 +409,17 @@ public class UpdateManager {
 
     private static boolean isVerifiedApk(Context context, File apkFile, int expectedVersionCode, String expectedSha256) {
         if (apkFile == null || !apkFile.exists() || apkFile.length() < 50000) return false;
+        // Security hardening (AND-06): fail closed when SHA-256 digest is missing
+        if (expectedSha256 == null || expectedSha256.trim().isEmpty()) {
+            Log.w(TAG, "Rejected APK: missing expected SHA-256 digest");
+            return false;
+        }
         try {
             PackageInfo pInfo = context.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), PackageManager.GET_ACTIVITIES);
             if (pInfo == null || !context.getPackageName().equals(pInfo.packageName)) return false;
             if (expectedVersionCode > 0 && pInfo.versionCode != expectedVersionCode) return false;
-            if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
-                String actual = UpdateDownloadService.calculateSha256(apkFile);
-                if (actual == null || !actual.equalsIgnoreCase(expectedSha256.trim())) return false;
-            }
-            return true;
+            String actual = UpdateDownloadService.calculateSha256(apkFile);
+            return actual != null && actual.equalsIgnoreCase(expectedSha256.trim());
         } catch (Throwable t) {
             return false;
         }
@@ -452,16 +467,16 @@ public class UpdateManager {
                     info.serverVersionName = json.optString("version_name", "2.0");
                     info.forceUpdate = json.optBoolean("force_update", false);
                     String rawApkUrl = json.optString("apk_url", "");
-                    // Enforce HTTPS security constraint (CWE-494, CWE-319)
-                    if (rawApkUrl != null && rawApkUrl.trim().startsWith("https://")) {
+                    // Enforce strict HTTPS GitHub allowlist (AND-06 / CWE-494)
+                    if (isAllowedDownloadUrl(rawApkUrl)) {
                         info.apkUrl = rawApkUrl.trim();
                     } else {
                         info.apkUrl = "";
-                        Log.w(TAG, "Rejected insecure or unencrypted APK URL: " + rawApkUrl);
+                        Log.w(TAG, "Rejected unapproved APK URL: " + rawApkUrl);
                     }
                     info.sha256 = json.optString("sha256_hash", json.optString("sha256", ""));
                     String rawPatchUrl = json.optString("patch_url", "");
-                    if (rawPatchUrl != null && rawPatchUrl.trim().startsWith("https://")) {
+                    if (isAllowedDownloadUrl(rawPatchUrl)) {
                         info.patchUrl = rawPatchUrl.trim();
                         info.patchFromVersionCode = json.optInt("patch_from_version_code", -1);
                         info.patchSha256 = json.optString("patch_sha256", "");
@@ -519,6 +534,9 @@ public class UpdateManager {
                 Log.i(TAG, "Converted GitHub blob URL to raw URL: " + apkUrl);
             }
 
+            if (!isAllowedDownloadUrl(apkUrl)) {
+                throw new SecurityException("Blocked unapproved APK download host");
+            }
             URL url = new URL(apkUrl);
             int redirectHops = 0;
             while (redirectHops < 8) {
@@ -526,19 +544,20 @@ public class UpdateManager {
                 conn.setRequestMethod("GET");
                 conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile)");
                 conn.setRequestProperty("Accept", "*/*");
-                conn.setInstanceFollowRedirects(true);
+                conn.setInstanceFollowRedirects(false);
                 conn.setConnectTimeout(20000);
                 conn.setReadTimeout(40000);
 
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String redirectUrl = conn.getHeaderField("Location");
-                    if (redirectUrl != null && !redirectUrl.isEmpty()) {
+                    if (redirectUrl != null && isAllowedDownloadUrl(redirectUrl)) {
                         conn.disconnect();
                         url = new URL(redirectUrl);
                         redirectHops++;
                         continue;
                     }
+                    throw new SecurityException("Blocked unapproved redirect host");
                 }
                 if (code == 404) {
                     throw new java.io.IOException("File not found (HTTP 404). If using GitHub, please ensure the repository is Public!");
@@ -633,7 +652,6 @@ public class UpdateManager {
     public static Intent getInstallIntent(Context context, File apkFile) {
         if (context == null || apkFile == null || !apkFile.exists()) return null;
         try {
-            apkFile.setReadable(true, false);
             Uri apkUri = FileProvider.getUriForFile(
                     context,
                     context.getPackageName() + ".fileprovider",
@@ -667,8 +685,6 @@ public class UpdateManager {
             Log.e(TAG, "installApk: Invalid context or APK does not exist");
             return;
         }
-
-        apkFile.setReadable(true, false);
 
         // Pre-installation Validation: Ensure the APK package is valid and uncorrupted
         PackageManager pm = context.getPackageManager();

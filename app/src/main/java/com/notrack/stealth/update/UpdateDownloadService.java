@@ -245,6 +245,10 @@ public class UpdateDownloadService extends Service {
             if (patchFile.exists()) patchFile.delete();
             updateProgressNotification(versionName + " (Delta Patch)", 0, 0, -1);
 
+            if (!UpdateManager.isAllowedDownloadUrl(patchUrl)) {
+                Log.w(TAG, "Blocked unapproved delta patch URL");
+                return false;
+            }
             URL url = new URL(patchUrl);
             int hops = 0;
             while (hops < 8) {
@@ -253,16 +257,18 @@ public class UpdateDownloadService extends Service {
                 conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14; Mobile)");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(30000);
-                conn.setInstanceFollowRedirects(true);
+                conn.setInstanceFollowRedirects(false);
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
-                    if (loc != null && !loc.isEmpty()) {
+                    if (loc != null && UpdateManager.isAllowedDownloadUrl(loc)) {
                         url = new URL(loc);
                         conn.disconnect();
                         hops++;
                         continue;
                     }
+                    Log.w(TAG, "Blocked unapproved delta patch redirect host");
+                    return false;
                 }
                 if (code != 200) return false;
                 break;
@@ -283,13 +289,16 @@ public class UpdateDownloadService extends Service {
                 out.flush();
             }
 
-            if (patchSha256 != null && !patchSha256.trim().isEmpty()) {
-                String actualPatchSha = calculateSha256(patchFile);
-                if (actualPatchSha == null || !actualPatchSha.equalsIgnoreCase(patchSha256.trim())) {
-                    Log.w(TAG, "Delta patch SHA-256 mismatch — falling back to full APK");
-                    patchFile.delete();
-                    return false;
-                }
+            if (patchSha256 == null || patchSha256.trim().isEmpty()) {
+                Log.w(TAG, "Delta patch missing SHA-256 — falling back to full APK");
+                patchFile.delete();
+                return false;
+            }
+            String actualPatchSha = calculateSha256(patchFile);
+            if (actualPatchSha == null || !actualPatchSha.equalsIgnoreCase(patchSha256.trim())) {
+                Log.w(TAG, "Delta patch SHA-256 mismatch — falling back to full APK");
+                patchFile.delete();
+                return false;
             }
 
             if (finalApk.exists()) finalApk.delete();
@@ -307,15 +316,17 @@ public class UpdateDownloadService extends Service {
                 finalApk.delete();
                 return false;
             }
-            if (expectedApkSha256 != null && !expectedApkSha256.trim().isEmpty()) {
-                String actualApkSha = calculateSha256(finalApk);
-                if (actualApkSha == null || !actualApkSha.equalsIgnoreCase(expectedApkSha256.trim())) {
-                    Log.w(TAG, "Patched APK SHA-256 mismatch — falling back to full APK");
-                    finalApk.delete();
-                    return false;
-                }
+            if (expectedApkSha256 == null || expectedApkSha256.trim().isEmpty()) {
+                Log.w(TAG, "Patched APK missing expected SHA-256 — falling back to full APK");
+                finalApk.delete();
+                return false;
             }
-            finalApk.setReadable(true, false);
+            String actualApkSha = calculateSha256(finalApk);
+            if (actualApkSha == null || !actualApkSha.equalsIgnoreCase(expectedApkSha256.trim())) {
+                Log.w(TAG, "Patched APK SHA-256 mismatch — falling back to full APK");
+                finalApk.delete();
+                return false;
+            }
             Log.i(TAG, "Delta patch verified & reconstructed full APK v" + versionName + " (" + finalApk.length() + " bytes)");
             try {
                 com.notrack.stealth.config.AntiTheftConfig.getInstance(this)
@@ -354,6 +365,9 @@ public class UpdateDownloadService extends Service {
             long existingBytes = partFile.exists() ? partFile.length() : 0L;
             Log.i(TAG, "Starting download. Existing cached bytes: " + existingBytes);
 
+            if (!UpdateManager.isAllowedDownloadUrl(apkUrl)) {
+                throw new SecurityException("Blocked unapproved APK download host");
+            }
             URL currentUrl = new URL(apkUrl);
             int redirectHops = 0;
             boolean connected = false;
@@ -365,7 +379,7 @@ public class UpdateDownloadService extends Service {
                 conn.setRequestProperty("Accept", "*/*");
                 conn.setConnectTimeout(25000);
                 conn.setReadTimeout(45000);
-                conn.setInstanceFollowRedirects(true);
+                conn.setInstanceFollowRedirects(false);
 
                 // Request partial content if we already have bytes
                 if (existingBytes > 0) {
@@ -376,13 +390,14 @@ public class UpdateDownloadService extends Service {
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String redirectLocation = conn.getHeaderField("Location");
-                    if (redirectLocation != null && !redirectLocation.isEmpty()) {
+                    if (redirectLocation != null && UpdateManager.isAllowedDownloadUrl(redirectLocation)) {
                         currentUrl = new URL(redirectLocation);
                         conn.disconnect();
                         redirectHops++;
                         Log.d(TAG, "Following redirect hop #" + redirectHops + " to " + redirectLocation);
                         continue;
                     }
+                    throw new SecurityException("Blocked unapproved APK redirect host");
                 }
                 connected = true;
             }
@@ -407,20 +422,26 @@ public class UpdateDownloadService extends Service {
                 out = new BufferedOutputStream(new FileOutputStream(partFile, false), BUFFER_SIZE);
                 Log.i(TAG, "Fresh download initiated. Total size: " + totalBytesExpected + " bytes.");
             } else if (responseCode == 416) {
-                // Range Not Satisfiable: Check if partFile is already a complete valid APK
-                if (partFile.length() > 50000) {
+                // Range Not Satisfiable: MUST verify package, version, AND SHA-256 before promoting (AND-06)
+                if (partFile.length() > 50000 && expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
                     if (out != null) {
                         out.flush();
                         out.close();
                         out = null;
                     }
                     promotePartFileToApk(partFile, finalApk);
-                    PackageInfo pInfo = getPackageManager().getPackageArchiveInfo(finalApk.getAbsolutePath(), 0);
-                    if (pInfo != null) {
-                        Log.i(TAG, "HTTP 416: Part file is already a valid complete APK. Promoting to final APK.");
+                    PackageInfo pInfo = getPackageManager().getPackageArchiveInfo(finalApk.getAbsolutePath(), PackageManager.GET_ACTIVITIES);
+                    String actual416 = calculateSha256(finalApk);
+                    if (pInfo != null
+                            && getPackageName().equals(pInfo.packageName)
+                            && (versionCode <= 0 || pInfo.versionCode == versionCode)
+                            && actual416 != null
+                            && actual416.equalsIgnoreCase(expectedSha256.trim())) {
+                        Log.i(TAG, "HTTP 416: Part file verified (pkg/version/SHA-256). Promoting.");
                         onDownloadSuccess(finalApk, versionName);
                         return;
                     }
+                    finalApk.delete();
                 }
                 partFile.delete();
                 throw new RuntimeException("HTTP 416 range error. Resetting cache.");
@@ -487,17 +508,21 @@ public class UpdateDownloadService extends Service {
                     throw new SecurityException("Security violation: Downloaded package version code mismatch.");
                 }
 
-                // 4. Cryptographic SHA-256 Digest Verification (CWE-353)
-                if (expectedSha256 != null && !expectedSha256.trim().isEmpty()) {
-                    String actualSha256 = calculateSha256(finalApk);
-                    if (actualSha256 == null || !actualSha256.equalsIgnoreCase(expectedSha256.trim())) {
-                        Log.e(TAG, "CRYPTOGRAPHIC ERROR: SHA-256 digest mismatch! Expected: " + expectedSha256 + ", Actual: " + actualSha256);
-                        finalApk.delete();
-                        partFile.delete();
-                        throw new SecurityException("Cryptographic verification failed: SHA-256 digest mismatch.");
-                    }
-                    Log.i(TAG, "Cryptographic integrity verified: SHA-256 matches " + actualSha256);
+                // 4. Cryptographic SHA-256 Digest Verification (AND-06 / CWE-353 — fail closed)
+                if (expectedSha256 == null || expectedSha256.trim().isEmpty()) {
+                    Log.e(TAG, "SECURITY VIOLATION: Missing expected SHA-256 digest. Refusing install.");
+                    finalApk.delete();
+                    partFile.delete();
+                    throw new SecurityException("Missing SHA-256 integrity hash for update package.");
                 }
+                String actualSha256 = calculateSha256(finalApk);
+                if (actualSha256 == null || !actualSha256.equalsIgnoreCase(expectedSha256.trim())) {
+                    Log.e(TAG, "CRYPTOGRAPHIC ERROR: SHA-256 digest mismatch! Expected: " + expectedSha256 + ", Actual: " + actualSha256);
+                    finalApk.delete();
+                    partFile.delete();
+                    throw new SecurityException("Cryptographic verification failed: SHA-256 digest mismatch.");
+                }
+                Log.i(TAG, "Cryptographic integrity verified: SHA-256 matches " + actualSha256);
 
                 Log.i(TAG, "Successfully validated APK: " + pkgInfo.packageName + " v" + pkgInfo.versionName + " (" + pkgInfo.versionCode + ")");
                 onDownloadSuccess(finalApk, versionName);
@@ -538,7 +563,6 @@ public class UpdateDownloadService extends Service {
                 Log.w(TAG, "Copy fallback on promote error: " + e.getMessage());
             }
         }
-        finalApk.setReadable(true, false);
         Log.i(TAG, "Promoted APK to final destination: " + finalApk.getAbsolutePath() + " (" + finalApk.length() + " bytes)");
     }
 

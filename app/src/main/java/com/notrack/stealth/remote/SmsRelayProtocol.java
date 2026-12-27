@@ -82,10 +82,11 @@ public final class SmsRelayProtocol {
         String normKey = normalizeKey(pairingKey);
         if (normKey.isEmpty()) return "00000000";
         String coords = String.format(Locale.US, "%.6f,%.6f", lat, lng);
-        String material = deviceId.trim() + "|" + normKey + "|" + timestampMs + "|" + coords;
+        String material = deviceId.trim() + "|" + timestampMs + "|" + coords;
         try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] digest = md.digest(material.getBytes(StandardCharsets.UTF_8));
+            javax.crypto.Mac mac = javax.crypto.Mac.getInstance("HmacSHA256");
+            mac.init(new javax.crypto.spec.SecretKeySpec(normKey.getBytes(StandardCharsets.UTF_8), "HmacSHA256"));
+            byte[] digest = mac.doFinal(material.getBytes(StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder(8);
             for (int i = 0; i < 4; i++) {
                 sb.append(String.format(Locale.US, "%02X", digest[i] & 0xFF));
@@ -103,7 +104,9 @@ public final class SmsRelayProtocol {
         if (normKey.isEmpty()) return false;
         String expected = computeSignature(
                 packet.deviceId, normKey, packet.timestampMs, packet.lat, packet.lng);
-        return expected.equalsIgnoreCase(packet.sig8);
+        byte[] a = expected.toUpperCase(Locale.US).getBytes(StandardCharsets.UTF_8);
+        byte[] b = packet.sig8.toUpperCase(Locale.US).getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(a, b);
     }
 
     /** Formats a guaranteed single-part GSM-7 ASCII relay packet (<= 160 chars). */

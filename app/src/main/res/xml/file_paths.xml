@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <external-files-path name="external_files" path="." />
-    <cache-path name="cache" path="." />
-    <external-cache-path name="external_cache" path="." />
-    <files-path name="files" path="." />
+    <!-- Security hardening (AND-12): restrict FileProvider strictly to the updates directory -->
+    <files-path name="updates" path="updates/" />
+    <external-files-path name="updates_ext" path="updates/" />
+    <cache-path name="updates_cache" path="updates/" />
 </paths>

@@ -94,7 +94,9 @@ public class AntiTheftUnitTest {
         assertTrue(sms.contains("73%"));
         assertTrue(sms.contains("25 Dec 15:30"));
         assertTrue(sms.contains("Jazz"));
-        assertTrue(sms.contains("?pair=K7P9-M2X4"));
+        // Security hardening (AND-05): verify permanent Pairing Key is NEVER leaked in SMS text/URL
+        assertFalse(sms.contains("?pair="));
+        assertFalse(sms.contains("K7P9-M2X4"));
         // Verify pure ASCII (allow newline) so carrier delivers in 1 single GSM-7 SMS segment
         assertTrue(sms.matches("[\\x20-\\x7E\\n]+"));
     }

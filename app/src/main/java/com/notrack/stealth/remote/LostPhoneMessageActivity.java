@@ -43,7 +43,8 @@ public class LostPhoneMessageActivity extends Activity {
             setTurnScreenOn(true);
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
-                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD);
+                | WindowManager.LayoutParams.FLAG_DISMISS_KEYGUARD
+                | WindowManager.LayoutParams.FLAG_SECURE);
 
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(this);
         String msg = getIntent() != null ? getIntent().getStringExtra(EXTRA_MESSAGE) : null;

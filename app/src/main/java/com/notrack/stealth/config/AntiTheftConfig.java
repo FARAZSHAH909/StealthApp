@@ -701,6 +701,22 @@ public final class AntiTheftConfig {
         return safeGet(KEY_FAMILY_ROSTER_JSON);
     }
 
+    public int getSmsFailedAttempts() {
+        return prefs.getInt("sms_failed_attempts", 0);
+    }
+
+    public void setSmsFailedAttempts(int count) {
+        prefs.edit().putInt("sms_failed_attempts", Math.max(0, count)).apply();
+    }
+
+    public long getSmsLockoutUntilMs() {
+        return prefs.getLong("sms_lockout_until_ms", 0L);
+    }
+
+    public void setSmsLockoutUntilMs(long untilMs) {
+        prefs.edit().putLong("sms_lockout_until_ms", Math.max(0L, untilMs)).apply();
+    }
+
     public void clearFamilyMembership() {
         prefs.edit()
                 .putString(KEY_APP_MODE, "personal")

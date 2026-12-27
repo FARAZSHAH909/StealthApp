@@ -64,9 +64,20 @@ public final class EmailAlertSender {
         sendAlertOrQueue(context, subject, body, Collections.emptyList());
     }
 
+    private static boolean isAllowedAppsScriptUrl(String url) {
+        return url != null && url.trim().startsWith("https://script.google.com/macros/s/");
+    }
+
+    private static boolean isAllowedAppsScriptRedirect(String url) {
+        if (url == null) return false;
+        String u = url.trim();
+        return u.startsWith("https://script.googleusercontent.com/")
+                || u.startsWith("https://script.google.com/");
+    }
+
     /**
-     * Sends a plain-text alert to an arbitrary emergency redirect email address
-     * via the configured passwordless Google Apps Script relay.
+     * Sends a plain-text alert to an emergency redirect email address
+     * via the configured Google Apps Script relay (host-allowlisted per AND-08).
      */
     public static boolean sendTextToRecipient(
             @NonNull Context context,
@@ -76,7 +87,8 @@ public final class EmailAlertSender {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
         String webhookUrl = cfg.getAppsScriptWebhookUrl();
         String to = recipientEmail.trim();
-        if (to.isEmpty() || !to.contains("@") || !webhookUrl.startsWith("https://")) {
+        if (to.isEmpty() || !to.contains("@") || !isAllowedAppsScriptUrl(webhookUrl)) {
+            Log.w(TAG, "Blocked invalid or unapproved Apps Script webhook URL");
             return false;
         }
         if (!NetworkUtils.isNetworkAvailable(context)) {
@@ -107,12 +119,16 @@ public final class EmailAlertSender {
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String redirectUrl = conn.getHeaderField("Location");
                 conn.disconnect();
-                if (redirectUrl != null && !redirectUrl.isEmpty()) {
+                if (isAllowedAppsScriptRedirect(redirectUrl)) {
                     conn = (HttpURLConnection) new URL(redirectUrl).openConnection();
                     conn.setRequestMethod("GET");
+                    conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(12_000);
                     conn.setReadTimeout(15_000);
                     code = conn.getResponseCode();
+                } else {
+                    Log.w(TAG, "Blocked unapproved Apps Script redirect host");
+                    return false;
                 }
             }
             boolean ok = code >= 200 && code < 300;
@@ -207,8 +223,8 @@ public final class EmailAlertSender {
         HttpURLConnection conn = null;
         try {
             String webhookUrl = cfg.getAppsScriptWebhookUrl();
-            if (!webhookUrl.startsWith("https://")) {
-                Log.e(TAG, "Rejected non-HTTPS Apps Script webhook URL");
+            if (!isAllowedAppsScriptUrl(webhookUrl)) {
+                Log.e(TAG, "Rejected unapproved Apps Script webhook URL (must start with https://script.google.com/macros/s/)");
                 return false;
             }
 
@@ -255,14 +271,18 @@ public final class EmailAlertSender {
                 // Google Apps Script executes doPost() and returns 302 -> GET echo URL for JSON result
                 String redirectUrl = conn.getHeaderField("Location");
                 conn.disconnect();
-                if (redirectUrl != null && !redirectUrl.isEmpty()) {
+                if (isAllowedAppsScriptRedirect(redirectUrl)) {
                     conn = (HttpURLConnection) new URL(redirectUrl).openConnection();
                     conn.setRequestMethod("GET");
+                    conn.setInstanceFollowRedirects(false);
                     conn.setConnectTimeout(15_000);
                     conn.setReadTimeout(20_000);
                     code = conn.getResponseCode();
                     InputStream ris = code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream();
                     resp = ris != null ? readStream(ris) : "";
+                } else {
+                    Log.w(TAG, "Blocked unapproved Apps Script redirect host");
+                    return false;
                 }
             } else {
                 InputStream is = code >= 200 && code < 400 ? conn.getInputStream() : conn.getErrorStream();

@@ -77,15 +77,17 @@ public class StealthFcmService extends FirebaseMessagingService {
         Context app = getApplicationContext();
         Map<String, String> data = message.getData();
 
-        // 1. Handle remote anti-theft action payloads immediately even if app UI is closed
+        // 1. Security hardening (AND-02): never execute unauthenticated commands directly from FCM payloads.
+        //    Only accept UPDATE_CHECK or generic wake hints to poll the authenticated command queue.
         String action = data.get("action");
         if (action != null && !action.trim().isEmpty()) {
             final String act = action.trim();
-            SafeExecutor.runIo("fcm-exec-cmd", () -> {
+            SafeExecutor.runIo("fcm-wake-hint", () -> {
                 if ("UPDATE_CHECK".equalsIgnoreCase(act)) {
                     UpdateManager.checkForUpdateSync(app);
                 } else {
-                    RemoteCommandExecutor.executeCommand(app, act, "FCM", null);
+                    Log.i(TAG, "Ignoring direct FCM action [" + act + "]; polling command queue instead");
+                    RemoteCommandExecutor.pollAndExecuteRemoteCommands(app);
                 }
             });
         }

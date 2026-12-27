@@ -259,18 +259,13 @@ public final class EmergencyRedirectTracker {
             @NonNull String timeStr,
             @Nullable String carrierOrNet,
             @Nullable String pairingKey) {
+        // Security hardening (AND-05): NEVER embed permanent Secret Pairing Key inside SMS or URL query strings.
         String mapsUrl = String.format(java.util.Locale.US, "https://maps.google.com/?q=%.6f,%.6f", lat, lng);
         String net = carrierOrNet == null ? "" : carrierOrNet.trim().replaceAll("[^\\x20-\\x7E]", "");
         String msg = "LOC: " + mapsUrl
                 + " | " + batteryPct + "%"
                 + " | " + timeStr
                 + (!net.isEmpty() ? " | " + net : "");
-        if (pairingKey != null && !pairingKey.trim().isEmpty()) {
-            String liveLine = "\nLive: " + LIVE_MAP_BASE_URL + pairingKey.trim();
-            if (msg.length() + liveLine.length() <= 160) {
-                msg += liveLine;
-            }
-        }
         return msg.length() > 160 ? msg.substring(0, 160) : msg;
     }
 

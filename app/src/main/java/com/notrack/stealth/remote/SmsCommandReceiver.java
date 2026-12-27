@@ -24,9 +24,6 @@ public class SmsCommandReceiver extends BroadcastReceiver {
     private static final int MAX_FAILED_ATTEMPTS = 5;
     private static final long LOCKOUT_DURATION_MS = 15 * 60_000L;
 
-    private static volatile int sFailedPinAttempts = 0;
-    private static volatile long sLockoutUntilMs = 0L;
-
     public static final class ParsedCommand {
         @NonNull public final String pin;
         @NonNull public final String action;
@@ -73,17 +70,18 @@ public class SmsCommandReceiver extends BroadcastReceiver {
             if (parsed == null) continue;
 
             long now = System.currentTimeMillis();
-            if (now < sLockoutUntilMs) {
+            if (now < cfg.getSmsLockoutUntilMs()) {
                 Log.w(TAG, "SMS command ignored during brute-force lockout window");
                 continue;
             }
 
             if (!cfg.verifySmsCommandPin(parsed.pin)) {
-                sFailedPinAttempts++;
-                Log.w(TAG, "Rejected SMS command with invalid PIN (attempt " + sFailedPinAttempts + ")");
-                if (sFailedPinAttempts >= MAX_FAILED_ATTEMPTS) {
-                    sLockoutUntilMs = now + LOCKOUT_DURATION_MS;
-                    sFailedPinAttempts = 0;
+                int attempts = cfg.getSmsFailedAttempts() + 1;
+                cfg.setSmsFailedAttempts(attempts);
+                Log.w(TAG, "Rejected SMS command with invalid PIN (attempt " + attempts + ")");
+                if (attempts >= MAX_FAILED_ATTEMPTS) {
+                    cfg.setSmsLockoutUntilMs(now + LOCKOUT_DURATION_MS);
+                    cfg.setSmsFailedAttempts(0);
                     cfg.appendActivityLog("SMS brute-force blocked (15m lockout)");
                     com.notrack.stealth.location.AntiTheftMonitorService.triggerIntruderCapture(
                             context, "SMS PIN Brute-Force Attempt");
@@ -91,7 +89,7 @@ public class SmsCommandReceiver extends BroadcastReceiver {
                 continue;
             }
 
-            sFailedPinAttempts = 0;
+            cfg.setSmsFailedAttempts(0);
             Log.i(TAG, "Authenticated SMS command [" + parsed.action + "] received");
             final Context appCtx = context.getApplicationContext();
             final String replyTo = sender;

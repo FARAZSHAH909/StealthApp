@@ -219,6 +219,10 @@ public final class FirebaseTelemetryClient {
     }
 
     public static void markCommandExecuted(@NonNull Context context, @NonNull String cmdId, @NonNull String resultMessage) {
+        if (!cmdId.matches("^[A-Za-z0-9_-]{1,64}$")) {
+            Log.w(TAG, "Rejected invalid cmdId format");
+            return;
+        }
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
         try {
             JSONObject patch = new JSONObject();
