@@ -41,8 +41,8 @@ function doPost(e) {
     var expectedSecret = props.getProperty("RELAY_SECRET") || "";
     var allowedEmail = (props.getProperty("ALLOWED_OWNER_EMAIL") || "").trim().toLowerCase();
 
-    if (!expectedSecret) {
-      return jsonResponse({ ok: false, error: "RELAY_SECRET script property not configured" });
+    if (!expectedSecret || !allowedEmail) {
+      return jsonResponse({ ok: false, error: "RELAY_SECRET and ALLOWED_OWNER_EMAIL script properties are required" });
     }
 
     var payload = JSON.parse(e.postData.contents);
@@ -57,7 +57,7 @@ function doPost(e) {
     if (!to) {
       return jsonResponse({ ok: false, error: "Missing recipient 'to'" });
     }
-    if (allowedEmail && to !== allowedEmail) {
+    if (to !== allowedEmail) {
       return jsonResponse({ ok: false, error: "Recipient not allowlisted" });
     }
 

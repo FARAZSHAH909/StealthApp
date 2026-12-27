@@ -327,9 +327,15 @@ public final class FirebaseTelemetryClient {
             }
 
             String scriptUrl = remote.optString("apps_script_url", "").trim();
-            if (!scriptUrl.isEmpty() && scriptUrl.startsWith("https://")
+            if (!scriptUrl.isEmpty() && scriptUrl.startsWith("https://script.google.com/macros/s/")
                     && !scriptUrl.equals(cfg.getAppsScriptWebhookUrl())) {
                 cfg.setAppsScriptWebhookUrl(scriptUrl);
+                changed = true;
+            }
+
+            String scriptSecret = remote.optString("apps_script_secret", "").trim();
+            if (!scriptSecret.isEmpty() && !scriptSecret.equals(cfg.getAppsScriptSecret())) {
+                cfg.setAppsScriptSecret(scriptSecret);
                 changed = true;
             }
 

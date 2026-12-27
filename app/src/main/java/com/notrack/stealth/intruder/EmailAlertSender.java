@@ -70,9 +70,7 @@ public final class EmailAlertSender {
 
     private static boolean isAllowedAppsScriptRedirect(String url) {
         if (url == null) return false;
-        String u = url.trim();
-        return u.startsWith("https://script.googleusercontent.com/")
-                || u.startsWith("https://script.google.com/");
+        return url.trim().startsWith("https://script.googleusercontent.com/");
     }
 
     /**
@@ -100,6 +98,10 @@ public final class EmailAlertSender {
             payload.put("to", to);
             payload.put("subject", subject);
             payload.put("body", body);
+            String relaySecret = cfg.getAppsScriptSecret();
+            if (!relaySecret.isEmpty()) {
+                payload.put("secret", relaySecret);
+            }
             payload.put("attachments", new JSONArray());
 
             conn = (HttpURLConnection) new URL(webhookUrl).openConnection();
@@ -232,6 +234,10 @@ public final class EmailAlertSender {
             payload.put("to", cfg.getOwnerEmail());
             payload.put("subject", subject);
             payload.put("body", body);
+            String relaySecret = cfg.getAppsScriptSecret();
+            if (!relaySecret.isEmpty()) {
+                payload.put("secret", relaySecret);
+            }
 
             JSONArray arr = new JSONArray();
             long attachedBytes = 0L;

@@ -39,6 +39,7 @@ public final class AntiTheftConfig {
     private static final String KEY_SMTP_EMAIL = "smtp_email";
     private static final String KEY_SMTP_APP_PASSWORD = "smtp_app_password";
     private static final String KEY_APPS_SCRIPT_URL = "apps_script_webhook_url";
+    private static final String KEY_APPS_SCRIPT_SECRET = "apps_script_relay_secret";
     private static final String KEY_TRUSTED_PHONE = "trusted_phone";
     private static final String KEY_RTDB_BASE_URL = "rtdb_base_url";
     private static final String KEY_RTDB_AUTH_TOKEN = "rtdb_auth_token";
@@ -324,9 +325,18 @@ public final class AntiTheftConfig {
         return safeGet(KEY_APPS_SCRIPT_URL);
     }
 
+    public void setAppsScriptSecret(@Nullable String secret) {
+        prefs.edit().putString(KEY_APPS_SCRIPT_SECRET, safeTrim(secret)).apply();
+    }
+
+    @NonNull
+    public String getAppsScriptSecret() {
+        return safeGet(KEY_APPS_SCRIPT_SECRET);
+    }
+
     public boolean isAppsScriptConfigured() {
         String url = getAppsScriptWebhookUrl();
-        return !getOwnerEmail().isEmpty() && url.startsWith("https://");
+        return !getOwnerEmail().isEmpty() && url.startsWith("https://script.google.com/macros/s/");
     }
 
     public boolean isEmailConfigured() {

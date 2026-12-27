@@ -348,11 +348,11 @@ public class UpdateManager {
         }
     }
 
-    /** Allowlist of approved HTTPS hosts for OTA APKs, patches, and redirects (AND-06). */
+    /** Allowlist of approved HTTPS hosts/paths for OTA APKs, patches, and redirects (AND-06). */
     public static boolean isAllowedDownloadUrl(String rawUrl) {
         if (rawUrl == null) return false;
         String u = rawUrl.trim();
-        return u.startsWith("https://github.com/")
+        return u.startsWith("https://github.com/FARAZSHAH909/StealthApp/releases/download/")
                 || u.startsWith("https://objects.githubusercontent.com/")
                 || u.startsWith("https://release-assets.githubusercontent.com/");
     }
@@ -521,12 +521,7 @@ public class UpdateManager {
             File apkFile = new File(dir, "update.apk");
 
             if (apkUrl == null || apkUrl.isEmpty() || apkUrl.contains("placeholder")) {
-                copySourceApkFallback(context, apkFile);
-                if (listener != null) {
-                    listener.onProgress(100, apkFile.length(), apkFile.length());
-                    listener.onComplete(apkFile);
-                }
-                return apkFile;
+                throw new SecurityException("Missing or invalid APK download URL");
             }
 
             if (apkUrl.contains("github.com") && apkUrl.contains("/blob/")) {
@@ -612,29 +607,6 @@ public class UpdateManager {
         }
     }
 
-    private static void copySourceApkFallback(Context context, File apkFile) {
-        try {
-            String srcPath = context.getApplicationInfo().sourceDir;
-            if (srcPath != null) {
-                File src = new File(srcPath);
-                if (src.exists() && src.length() > 50000) {
-                    try (InputStream in = new FileInputStream(src);
-                         OutputStream out = new FileOutputStream(apkFile)) {
-                        byte[] buf = new byte[32768];
-                        int len;
-                        while ((len = in.read(buf)) > 0) {
-                            out.write(buf, 0, len);
-                        }
-                        out.flush();
-                        Log.i(TAG, "Copied local test APK: " + apkFile.length() + " bytes");
-                    }
-                }
-            }
-        } catch (Exception e) {
-            Log.w(TAG, "copySourceApkFallback error: " + e.getMessage());
-        }
-    }
-
     public static File getUpdateDirectory(Context context) {
         File dir = null;
         try {
@@ -686,12 +658,12 @@ public class UpdateManager {
             return;
         }
 
-        // Pre-installation Validation: Ensure the APK package is valid and uncorrupted
+        // Pre-installation Validation: Ensure the APK matches this package and is uncorrupted
         PackageManager pm = context.getPackageManager();
         PackageInfo pkgInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), PackageManager.GET_ACTIVITIES);
-        if (pkgInfo == null) {
-            Log.e(TAG, "installApk failed: APK file appears corrupted or invalid: " + apkFile.getAbsolutePath());
-            Toast.makeText(context, "Update package is incomplete. Deleting corrupted file.", Toast.LENGTH_LONG).show();
+        if (pkgInfo == null || !context.getPackageName().equals(pkgInfo.packageName)) {
+            Log.e(TAG, "installApk failed: APK file appears corrupted or mismatched package: " + apkFile.getAbsolutePath());
+            Toast.makeText(context, "Update package is invalid. Deleting file.", Toast.LENGTH_LONG).show();
             apkFile.delete();
             return;
         }
@@ -775,21 +747,12 @@ public class UpdateManager {
                 nm.createNotificationChannel(channel);
             }
 
-            // Check if APK is already downloaded in local cache and is verified
+            // Check if APK is already downloaded in local cache and passes full integrity verification
             File dir = getUpdateDirectory(context);
             File apkFile = new File(dir, "update.apk");
-            boolean alreadyDownloaded = false;
-            if (apkFile.exists() && apkFile.length() > 50000) {
-                try {
-                    PackageInfo pInfo = context.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
-                    if (pInfo != null && pInfo.versionCode == info.serverVersionCode) {
-                        alreadyDownloaded = true;
-                    } else if (pInfo == null) {
-                        apkFile.delete();
-                    }
-                } catch (Exception ignored) {
-                    apkFile.delete();
-                }
+            boolean alreadyDownloaded = isVerifiedApk(context, apkFile, info.serverVersionCode, info.sha256);
+            if (apkFile.exists() && !alreadyDownloaded) {
+                apkFile.delete();
             }
 
             PendingIntent pi;
@@ -933,15 +896,7 @@ public class UpdateManager {
 
             File dir = getUpdateDirectory(context);
             File apkFile = new File(dir, "update.apk");
-            boolean alreadyDownloaded = false;
-            if (apkFile.exists() && apkFile.length() > 50000) {
-                try {
-                    PackageInfo pInfo = context.getPackageManager().getPackageArchiveInfo(apkFile.getAbsolutePath(), 0);
-                    if (pInfo != null && pInfo.versionCode == info.serverVersionCode) {
-                        alreadyDownloaded = true;
-                    }
-                } catch (Exception ignored) {}
-            }
+            boolean alreadyDownloaded = isVerifiedApk(context, apkFile, info.serverVersionCode, info.sha256);
 
             PendingIntent pi;
             int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;

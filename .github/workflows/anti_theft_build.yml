@@ -96,7 +96,7 @@ jobs:
           if [ -n "$PREV_URL" ] && [ "$PREV_VC" -gt 0 ]; then
             echo "Generating BSDIFF40 delta patch from v${PREV_VC}..."
             sudo apt-get update -qq && sudo apt-get install -y -qq bsdiff || true
-            if command -v bsdiff >/dev/null 2>&1 && curl -fsSL "$PREV_URL" -o dist/prev.apk; then
+            if command -v bsdiff >/dev/null 2>&1 && curl --proto '=https' --tlsv1.2 --max-redirs 5 -fsSL "$PREV_URL" -o dist/prev.apk; then
               if bsdiff dist/prev.apk dist/AntiTheftBase.apk dist/AntiTheftBase.patch; then
                 PATCH_BYTES=$(stat -c%s dist/AntiTheftBase.patch)
                 MAX_BYTES=$((NEW_SIZE * 85 / 100))

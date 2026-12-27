@@ -238,8 +238,6 @@ public final class EmergencyRedirectTracker {
         }
     }
 
-    private static final String LIVE_MAP_BASE_URL = "https://farazshah909.github.io/-AntiThefBase/?pair=";
-
     /** Pure ASCII, GSM-7 single-part SMS formatter (fits comfortably inside 160 chars = 1 SMS credit). */
     @NonNull
     public static String formatSmsMessage(
