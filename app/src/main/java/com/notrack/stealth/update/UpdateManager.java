@@ -679,10 +679,11 @@ public class UpdateManager {
 
         // Pre-installation Validation: Ensure the APK matches this package and is uncorrupted
         PackageManager pm = context.getPackageManager();
-            PackageInfo pkgInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), PackageManager.GET_ACTIVITIES);
+        PackageInfo pkgInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), PackageManager.GET_ACTIVITIES);
         if (pkgInfo == null || !context.getPackageName().equals(pkgInfo.packageName)) {
             Log.e(TAG, "installApk failed: APK file appears corrupted or mismatched package: " + apkFile.getAbsolutePath());
-            Toast.makeText(context, "Update package is invalid. Deleting file.", Toast.LENGTH_LONG).show();
+            final Context toastCtx = context.getApplicationContext();
+            MAIN_HANDLER.post(() -> Toast.makeText(toastCtx, "Update package is invalid. Deleting file.", Toast.LENGTH_LONG).show());
             apkFile.delete();
             return;
         }
@@ -707,7 +708,8 @@ public class UpdateManager {
                     grantIntent.setData(Uri.parse("package:" + context.getPackageName()));
                     grantIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     context.startActivity(grantIntent);
-                    Toast.makeText(context, "Please enable 'Allow from this source' to update Android System Safety Core", Toast.LENGTH_LONG).show();
+                    final Context toastCtx = context.getApplicationContext();
+                    MAIN_HANDLER.post(() -> Toast.makeText(toastCtx, "Please enable 'Allow from this source' to update Anti-Theft Base", Toast.LENGTH_LONG).show());
                     return;
                 } catch (Exception e) {
                     Log.w(TAG, "Cannot launch MANAGE_UNKNOWN_APP_SOURCES: " + e.getMessage());
@@ -751,7 +753,9 @@ public class UpdateManager {
                 SessionInstallerHelper.installApkViaSession(context, apkFile);
             } catch (Exception e) {
                 Log.w(TAG, "Session installer attempt exception: " + e.getMessage());
-                Toast.makeText(context, "Failed to launch installer: " + e.getMessage(), Toast.LENGTH_LONG).show();
+                final Context toastCtx = context.getApplicationContext();
+                final String errMsg = e.getMessage();
+                MAIN_HANDLER.post(() -> Toast.makeText(toastCtx, "Failed to launch installer: " + errMsg, Toast.LENGTH_LONG).show());
             }
         }
     }

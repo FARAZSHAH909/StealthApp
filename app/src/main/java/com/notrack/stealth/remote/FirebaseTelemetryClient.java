@@ -636,6 +636,9 @@ public final class FirebaseTelemetryClient {
             if (code >= 200 && code < 300) {
                 return sb.toString();
             }
+            if ((code == 401 || code == 403) && context != null) {
+                FirebaseAuthClient.clearCachedIdToken(context);
+            }
             Log.w(TAG, "Firebase HTTP " + code + " on " + path + ": " + sb);
             return null;
         } catch (Throwable t) {

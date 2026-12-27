@@ -124,6 +124,9 @@ public final class FirebaseCommandStream {
 
                 int code = conn.getResponseCode();
                 if (code != 200) {
+                    if (code == 401 || code == 403) {
+                        FirebaseAuthClient.clearCachedIdToken(appCtx);
+                    }
                     Log.w(TAG, "SSE HTTP " + code + " on " + childNode);
                     closeQuietly(conn);
                     sleepQuietly(backoffMs);
