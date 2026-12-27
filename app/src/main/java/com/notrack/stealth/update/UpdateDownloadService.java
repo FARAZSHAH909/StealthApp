@@ -261,7 +261,7 @@ public class UpdateDownloadService extends Service {
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
-                    if (loc != null && UpdateManager.isAllowedDownloadUrl(loc)) {
+                    if (loc != null && UpdateManager.isAllowedRedirectUrl(loc)) {
                         url = new URL(loc);
                         conn.disconnect();
                         hops++;
@@ -390,7 +390,7 @@ public class UpdateDownloadService extends Service {
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String redirectLocation = conn.getHeaderField("Location");
-                    if (redirectLocation != null && UpdateManager.isAllowedDownloadUrl(redirectLocation)) {
+                    if (redirectLocation != null && UpdateManager.isAllowedRedirectUrl(redirectLocation)) {
                         currentUrl = new URL(redirectLocation);
                         conn.disconnect();
                         redirectHops++;

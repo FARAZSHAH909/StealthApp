@@ -30,8 +30,7 @@ public class BootReceiver extends BroadcastReceiver {
                 || Intent.ACTION_LOCKED_BOOT_COMPLETED.equals(action)
                 || Intent.ACTION_MY_PACKAGE_REPLACED.equals(action)
                 || "android.intent.action.QUICKBOOT_POWERON".equals(action)
-                || "com.htc.intent.action.QUICKBOOT_POWERON".equals(action)
-                || "com.notrack.stealth.ACTION_CHECK_UPDATE".equals(action)) {
+                || "com.htc.intent.action.QUICKBOOT_POWERON".equals(action)) {
 
             // 1. Preserve existing OTA update checks
             UpdateCheckWorker.schedulePeriodic(context);

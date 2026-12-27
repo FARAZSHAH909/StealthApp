@@ -332,12 +332,8 @@ public final class FirebaseTelemetryClient {
                 cfg.setAppsScriptWebhookUrl(scriptUrl);
                 changed = true;
             }
-
-            String scriptSecret = remote.optString("apps_script_secret", "").trim();
-            if (!scriptSecret.isEmpty() && !scriptSecret.equals(cfg.getAppsScriptSecret())) {
-                cfg.setAppsScriptSecret(scriptSecret);
-                changed = true;
-            }
+            // Security hardening (AND-07 / AND-01): never sync apps_script_secret over unauthenticated RTDB.
+            // Store RELAY_SECRET strictly on-device in EncryptedSharedPreferences until Firebase Auth is live.
 
             String trustedPhone = remote.optString("trusted_phone", "").trim();
             if (!trustedPhone.isEmpty() && !trustedPhone.equals(cfg.getTrustedPhone())) {

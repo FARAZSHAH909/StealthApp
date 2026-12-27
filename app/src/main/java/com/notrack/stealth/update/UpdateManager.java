@@ -348,8 +348,14 @@ public class UpdateManager {
         }
     }
 
-    /** Allowlist of approved HTTPS hosts/paths for OTA APKs, patches, and redirects (AND-06). */
+    /** Strict allowlist for initial OTA release URLs (AND-06). */
     public static boolean isAllowedDownloadUrl(String rawUrl) {
+        if (rawUrl == null) return false;
+        return rawUrl.trim().startsWith("https://github.com/FARAZSHAH909/StealthApp/releases/download/");
+    }
+
+    /** Allowlist for OTA HTTP redirect hops (GitHub release asset CDNs only). */
+    public static boolean isAllowedRedirectUrl(String rawUrl) {
         if (rawUrl == null) return false;
         String u = rawUrl.trim();
         return u.startsWith("https://github.com/FARAZSHAH909/StealthApp/releases/download/")
@@ -377,7 +383,7 @@ public class UpdateManager {
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String loc = conn.getHeaderField("Location");
-                    if (loc != null && isAllowedDownloadUrl(loc)) {
+                    if (loc != null && isAllowedRedirectUrl(loc)) {
                         url = new URL(loc);
                         conn.disconnect();
                         hops++;
@@ -546,7 +552,7 @@ public class UpdateManager {
                 int code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                     String redirectUrl = conn.getHeaderField("Location");
-                    if (redirectUrl != null && isAllowedDownloadUrl(redirectUrl)) {
+                    if (redirectUrl != null && isAllowedRedirectUrl(redirectUrl)) {
                         conn.disconnect();
                         url = new URL(redirectUrl);
                         redirectHops++;
