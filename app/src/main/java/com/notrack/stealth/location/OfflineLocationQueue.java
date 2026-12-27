@@ -108,7 +108,10 @@ public final class OfflineLocationQueue {
             while ((len = fis.read(buf)) != -1) {
                 bos.write(buf, 0, len);
             }
-            return new JSONArray(new String(bos.toByteArray(), StandardCharsets.UTF_8));
+            String raw = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            String plain = com.notrack.stealth.core.LocalCryptoBox.decryptOrPlain(raw);
+            if (plain == null || plain.isEmpty()) return new JSONArray();
+            return new JSONArray(plain);
         } catch (Throwable t) {
             return new JSONArray();
         }
@@ -116,8 +119,13 @@ public final class OfflineLocationQueue {
 
     private static void saveArray(Context context, JSONArray arr) {
         File file = new File(context.getFilesDir(), FILE_NAME);
+        String enc = com.notrack.stealth.core.LocalCryptoBox.encrypt(arr.toString());
+        if (enc == null) {
+            Log.w(TAG, "saveArray skipped: Keystore encryption unavailable");
+            return;
+        }
         try (FileOutputStream fos = new FileOutputStream(file, false)) {
-            fos.write(arr.toString().getBytes(StandardCharsets.UTF_8));
+            fos.write(enc.getBytes(StandardCharsets.UTF_8));
             fos.flush();
         } catch (Throwable t) {
             Log.w(TAG, "saveArray failed: " + t.getMessage());

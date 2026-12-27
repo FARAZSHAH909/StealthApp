@@ -173,7 +173,9 @@ public final class EmailAlertSender {
 
         for (File qFile : files) {
             try {
-                String jsonStr = readFileString(qFile);
+                String raw = readFileString(qFile);
+                String jsonStr = com.notrack.stealth.core.LocalCryptoBox.decryptOrPlain(raw);
+                if (jsonStr == null || jsonStr.isEmpty()) continue;
                 JSONObject obj = new JSONObject(jsonStr);
                 String subject = obj.getString("subject");
                 String body = obj.getString("body");
@@ -405,8 +407,13 @@ public final class EmailAlertSender {
             obj.put("attachments", arr);
 
             File qFile = new File(queueDir, "alert_" + System.currentTimeMillis() + ".json");
+            String enc = com.notrack.stealth.core.LocalCryptoBox.encrypt(obj.toString());
+            if (enc == null) {
+                Log.w(TAG, "Alert queue write skipped: Keystore encryption unavailable");
+                return;
+            }
             try (FileOutputStream fos = new FileOutputStream(qFile)) {
-                fos.write(obj.toString().getBytes(StandardCharsets.UTF_8));
+                fos.write(enc.getBytes(StandardCharsets.UTF_8));
                 fos.flush();
             }
             Log.i(TAG, "Offline/failed alert queued for automatic retry: " + qFile.getName());

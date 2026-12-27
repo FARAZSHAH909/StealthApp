@@ -327,6 +327,7 @@ public class UpdateDownloadService extends Service {
                 finalApk.delete();
                 return false;
             }
+            UpdateManager.recordVerifiedApkSha256(this, actualApkSha);
             Log.i(TAG, "Delta patch verified & reconstructed full APK v" + versionName + " (" + finalApk.length() + " bytes)");
             try {
                 com.notrack.stealth.config.AntiTheftConfig.getInstance(this)
@@ -438,6 +439,7 @@ public class UpdateDownloadService extends Service {
                             && actual416 != null
                             && actual416.equalsIgnoreCase(expectedSha256.trim())) {
                         Log.i(TAG, "HTTP 416: Part file verified (pkg/version/SHA-256). Promoting.");
+                        UpdateManager.recordVerifiedApkSha256(this, actual416);
                         onDownloadSuccess(finalApk, versionName);
                         return;
                     }
@@ -523,7 +525,7 @@ public class UpdateDownloadService extends Service {
                     throw new SecurityException("Cryptographic verification failed: SHA-256 digest mismatch.");
                 }
                 Log.i(TAG, "Cryptographic integrity verified: SHA-256 matches " + actualSha256);
-
+                UpdateManager.recordVerifiedApkSha256(this, actualSha256);
                 Log.i(TAG, "Successfully validated APK: " + pkgInfo.packageName + " v" + pkgInfo.versionName + " (" + pkgInfo.versionCode + ")");
                 onDownloadSuccess(finalApk, versionName);
             } else {

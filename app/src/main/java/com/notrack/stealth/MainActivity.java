@@ -825,8 +825,15 @@ public class MainActivity extends Activity {
         remoteNote.setText("Email, trusted phone, Apps Script URL & SMS PIN are controlled from your Web Map Dashboard.");
         remoteNote.setTextColor(Color.parseColor(C_DIM));
         remoteNote.setTextSize(12);
-        remoteNote.setPadding(0, 14, 0, 0);
+        remoteNote.setPadding(0, 14, 0, 10);
         cfgCard.addView(remoteNote);
+
+        cfgCard.addView(hairline());
+        addNavRow(cfgCard,
+                "Email Relay Secret",
+                cfg.getAppsScriptSecret().isEmpty() ? "Not Set" : "Saved",
+                !cfg.getAppsScriptSecret().isEmpty(),
+                v -> showRelaySecretDialog(cfg));
         page.addView(cfgCard);
 
         // 3B. Family Mode (link as Simple Member phone managed from Family Admin Web Dashboard)
@@ -1111,6 +1118,33 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "ADB command copied", Toast.LENGTH_SHORT).show();
                 })
                 .setNegativeButton("Close", null)
+                .show();
+    }
+
+    private void showRelaySecretDialog(AntiTheftConfig cfg) {
+        EditText input = new EditText(this);
+        input.setHint("Paste Apps Script RELAY_SECRET");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setText(cfg.getAppsScriptSecret());
+        input.setTextColor(Color.parseColor(C_TEXT));
+        input.setHintTextColor(Color.parseColor(C_DIM));
+        input.setPadding(48, 32, 48, 24);
+        new AlertDialog.Builder(this)
+                .setTitle("Email Relay Secret (On-Device)")
+                .setMessage("Stored encrypted on this phone only. Must match RELAY_SECRET in your Google Apps Script properties.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Clear", (d, w) -> {
+                    cfg.setAppsScriptSecret("");
+                    Toast.makeText(this, "Relay secret cleared", Toast.LENGTH_SHORT).show();
+                    renderTab(TAB_SETTINGS);
+                })
+                .setPositiveButton("Save", (d, w) -> {
+                    String val = input.getText() != null ? input.getText().toString().trim() : "";
+                    cfg.setAppsScriptSecret(val);
+                    Toast.makeText(this, val.isEmpty() ? "Relay secret cleared" : "Relay secret saved securely", Toast.LENGTH_SHORT).show();
+                    renderTab(TAB_SETTINGS);
+                })
                 .show();
     }
 

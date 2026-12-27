@@ -77,7 +77,23 @@ public class UpdateManager {
     private static final String KEY_LAST_NOTIFIED_TIME = "last_notified_time";
     private static final String KEY_LAST_AUTO_DL_VERSION = "last_auto_dl_version";
     private static final String KEY_LAST_AUTO_DL_TIME = "last_auto_dl_time";
+    private static final String KEY_LAST_VERIFIED_APK_SHA256 = "last_verified_apk_sha256";
     private static final long AUTO_DL_RETRY_COOLDOWN_MS = 10 * 60 * 1000L; // 10 min retry window
+
+    public static void recordVerifiedApkSha256(Context context, String sha256) {
+        if (context == null || sha256 == null || sha256.trim().isEmpty()) return;
+        context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .edit()
+                .putString(KEY_LAST_VERIFIED_APK_SHA256, sha256.trim())
+                .apply();
+    }
+
+    public static String getLastVerifiedApkSha256(Context context) {
+        if (context == null) return "";
+        String val = context.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                .getString(KEY_LAST_VERIFIED_APK_SHA256, "");
+        return val == null ? "" : val.trim();
+    }
 
     private static final ExecutorService EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
@@ -322,6 +338,7 @@ public class UpdateManager {
                         if (BsPatchHelper.applyPatch(oldApk, patchFile, finalApk)
                                 && isVerifiedApk(appCtx, finalApk, info.serverVersionCode, info.sha256)) {
                             patchFile.delete();
+                            recordVerifiedApkSha256(appCtx, info.sha256);
                             try {
                                 com.notrack.stealth.config.AntiTheftConfig.getInstance(appCtx)
                                         .appendActivityLog("Delta patch applied silently (v" + info.serverVersionName + ")");
@@ -337,6 +354,7 @@ public class UpdateManager {
             // 2. Fallback to full APK download
             File downloaded = downloadApkInternal(appCtx, info.apkUrl, null);
             if (downloaded != null && isVerifiedApk(appCtx, downloaded, info.serverVersionCode, info.sha256)) {
+                recordVerifiedApkSha256(appCtx, info.sha256);
                 SessionInstallerHelper.installApkViaSession(appCtx, downloaded);
             } else {
                 Log.w(TAG, "Headless silent update failed verification; falling back to tap notification");
@@ -666,10 +684,22 @@ public class UpdateManager {
 
         // Pre-installation Validation: Ensure the APK matches this package and is uncorrupted
         PackageManager pm = context.getPackageManager();
-        PackageInfo pkgInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), PackageManager.GET_ACTIVITIES);
+            PackageInfo pkgInfo = pm.getPackageArchiveInfo(apkFile.getAbsolutePath(), PackageManager.GET_ACTIVITIES);
         if (pkgInfo == null || !context.getPackageName().equals(pkgInfo.packageName)) {
             Log.e(TAG, "installApk failed: APK file appears corrupted or mismatched package: " + apkFile.getAbsolutePath());
             Toast.makeText(context, "Update package is invalid. Deleting file.", Toast.LENGTH_LONG).show();
+            apkFile.delete();
+            return;
+        }
+        String expectedSha = getLastVerifiedApkSha256(context);
+        if (expectedSha.isEmpty()) {
+            Log.e(TAG, "installApk blocked: no verified SHA-256 recorded for update APK");
+            apkFile.delete();
+            return;
+        }
+        String actualSha = UpdateDownloadService.calculateSha256(apkFile);
+        if (actualSha == null || !actualSha.equalsIgnoreCase(expectedSha)) {
+            Log.e(TAG, "installApk blocked: SHA-256 mismatch on APK file");
             apkFile.delete();
             return;
         }
