@@ -24,12 +24,20 @@ public class UpdateActionReceiver extends BroadcastReceiver {
         if (intent == null || intent.getAction() == null) return;
 
         if (ACTION_INSTALL_VERIFIED.equals(intent.getAction())) {
-            String expectedSha = intent.getStringExtra(UpdateDownloadService.EXTRA_SHA256_HASH);
-            if (expectedSha != null && !expectedSha.trim().isEmpty()) {
-                UpdateManager.recordVerifiedApkSha256(context, expectedSha.trim());
-            }
-            java.io.File apkFile = new java.io.File(UpdateManager.getUpdateDirectory(context), "update.apk");
-            UpdateManager.installApk(context, apkFile);
+            final String expectedSha = intent.getStringExtra(UpdateDownloadService.EXTRA_SHA256_HASH);
+            final Context appCtx = context.getApplicationContext();
+            final PendingResult pending = goAsync();
+            com.notrack.stealth.core.SafeExecutor.runIo("verify-install-apk", () -> {
+                try {
+                    if (expectedSha != null && !expectedSha.trim().isEmpty()) {
+                        UpdateManager.recordVerifiedApkSha256(appCtx, expectedSha.trim());
+                    }
+                    java.io.File apkFile = new java.io.File(UpdateManager.getUpdateDirectory(appCtx), "update.apk");
+                    UpdateManager.installApk(appCtx, apkFile);
+                } finally {
+                    pending.finish();
+                }
+            });
             return;
         }
 

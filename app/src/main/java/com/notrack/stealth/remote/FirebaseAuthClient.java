@@ -91,6 +91,17 @@ public final class FirebaseAuthClient {
         }
     }
 
+    public static synchronized void clearCachedIdToken(@NonNull Context context) {
+        sCachedIdToken = "";
+        sCachedExpiresAtMs = 0L;
+        sNextAttemptAfterMs = 0L;
+        context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(KEY_ID_TOKEN)
+                .remove(KEY_EXPIRES_AT)
+                .apply();
+    }
+
     @NonNull
     public static String getUid(@NonNull Context context) {
         String s = context.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)

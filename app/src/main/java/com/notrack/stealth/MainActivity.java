@@ -246,7 +246,7 @@ public class MainActivity extends Activity {
             }
             liveReceiverRegistered = false;
         }
-        if (!awaitingAppUnlock && !awaitingExternalIntent) {
+        if (!awaitingAppUnlock) {
             int timeoutMin = AntiTheftConfig.getInstance(this).getAppLockTimeoutMinutes();
             if (timeoutMin == 0) {
                 sessionAuthenticated = false;

@@ -166,10 +166,11 @@ public final class EmailAlertSender {
     private static void cleanupEvidenceFiles(@NonNull Context context, @NonNull List<File> files) {
         try {
             File evidenceDir = new File(context.getFilesDir(), "intruder_evidence").getCanonicalFile();
+            String prefix = evidenceDir.getPath() + File.separator;
             for (File f : files) {
                 if (f == null || !f.exists()) continue;
                 File canonical = f.getCanonicalFile();
-                if (canonical.getPath().startsWith(evidenceDir.getPath())) {
+                if (canonical.getPath().startsWith(prefix)) {
                     if (canonical.delete()) {
                         Log.i(TAG, "Removed delivered evidence file: " + canonical.getName());
                     }

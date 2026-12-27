@@ -623,16 +623,14 @@ public class UpdateDownloadService extends Service {
             }
         }
 
-        // 3. Fallback: 1-Tap Package Install Intent for older non-Device-Owner devices
-        Intent installIntent = UpdateManager.getInstallIntent(this, apkFile);
-        PendingIntent pendingInstallIntent = null;
-        if (installIntent != null) {
-            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                piFlags |= PendingIntent.FLAG_IMMUTABLE;
-            }
-            pendingInstallIntent = PendingIntent.getActivity(this, 9005, installIntent, piFlags);
+        // 3. Fallback: Route through UpdateActionReceiver.ACTION_INSTALL_VERIFIED so SHA-256 & package are re-checked at tap time (NEW-05)
+        Intent installAction = new Intent(this, UpdateActionReceiver.class);
+        installAction.setAction(UpdateActionReceiver.ACTION_INSTALL_VERIFIED);
+        int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            piFlags |= PendingIntent.FLAG_IMMUTABLE;
         }
+        PendingIntent pendingInstallIntent = PendingIntent.getBroadcast(this, 9006, installAction, piFlags);
 
         // 4. Post Clean High-Priority "Ready to Install" Notification in System Tray
         NotificationCompat.Builder completeBuilder = new NotificationCompat.Builder(
