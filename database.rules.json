@@ -1,0 +1,33 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "app_update_antitheft": {
+      ".read": true,
+      ".write": false
+    },
+    "antitheft_devices": {
+      ".read": "auth != null",
+      "$deviceId": {
+        ".read": "auth != null",
+        ".write": "auth != null",
+        "commands": {
+          "$cmdId": {
+            ".validate": "$cmdId.matches(/^[A-Za-z0-9_-]{1,64}$/)"
+          }
+        }
+      }
+    },
+    "antitheft_families": {
+      ".read": "auth != null",
+      "$familyId": {
+        ".read": "auth != null",
+        ".write": "auth != null"
+      }
+    },
+    "fcm_worker_state": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}

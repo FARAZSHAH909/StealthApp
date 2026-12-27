@@ -103,6 +103,9 @@ public final class FirebaseCommandStream {
                     continue;
                 }
                 String token = cfg.getRtdbAuthToken();
+                if (token.isEmpty()) {
+                    token = FirebaseAuthClient.getValidIdToken(appCtx);
+                }
                 String path = NODE_ROOT + "/" + cfg.getDeviceId() + "/" + childNode + ".json";
                 String fullUrl = baseUrl + "/" + path + (token.isEmpty() ? "" : "?auth=" + token);
 

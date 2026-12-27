@@ -11,14 +11,17 @@ import javax.crypto.spec.PBEKeySpec;
 
 /**
  * Cryptographic password hashing and constant-time verification utility.
- * Uses PBKDF2WithHmacSHA256 with a 16-byte CSPRNG salt and 60,000 iterations.
+ * New hashes use PBKDF2WithHmacSHA256 with a 16-byte CSPRNG salt and 210,000 iterations ("v2:210000:<hex>").
+ * Legacy 60,000-iteration hashes remain verifiable for zero-breakage upgrades.
  */
 public final class PasswordCrypto {
 
     private static final String ALGORITHM = "PBKDF2WithHmacSHA256";
     private static final int SALT_BYTES = 16;
     private static final int HASH_BITS = 256;
-    private static final int ITERATIONS = 60_000;
+    private static final int LEGACY_ITERATIONS = 60_000;
+    private static final int ITERATIONS = 210_000;
+    private static final String V2_PREFIX = "v2:" + ITERATIONS + ":";
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
     private static final char[] HEX = "0123456789abcdef".toCharArray();
 
@@ -35,15 +38,46 @@ public final class PasswordCrypto {
     }
 
     /**
-     * Computes a PBKDF2-HMAC-SHA256 digest for the given secret and hex salt.
+     * Computes a PBKDF2-HMAC-SHA256 digest (v2 / 210,000 iterations) for the given secret and hex salt.
      */
     public static String hashSecret(String secret, String hexSalt) {
         if (secret == null || hexSalt == null) {
             return "";
         }
+        return V2_PREFIX + pbkdf2(secret, hexSalt, ITERATIONS);
+    }
+
+    /**
+     * Verifies a candidate secret against a stored v2 or legacy hash using constant-time comparison.
+     */
+    public static boolean verifySecret(String candidate, String storedHash, String hexSalt) {
+        if (candidate == null || storedHash == null || hexSalt == null
+                || storedHash.isEmpty() || hexSalt.isEmpty()) {
+            return false;
+        }
+        int iterations = LEGACY_ITERATIONS;
+        String expectedHex = storedHash;
+        if (storedHash.startsWith("v2:")) {
+            String[] parts = storedHash.split(":", 3);
+            if (parts.length != 3) return false;
+            try {
+                iterations = Integer.parseInt(parts[1]);
+                if (iterations < 10_000 || iterations > 2_000_000) return false;
+            } catch (NumberFormatException e) {
+                return false;
+            }
+            expectedHex = parts[2];
+        }
+        String computedHex = pbkdf2(candidate, hexSalt, iterations);
+        byte[] a = computedHex.getBytes(StandardCharsets.UTF_8);
+        byte[] b = expectedHex.getBytes(StandardCharsets.UTF_8);
+        return MessageDigest.isEqual(a, b);
+    }
+
+    private static String pbkdf2(String secret, String hexSalt, int iterations) {
         try {
             byte[] salt = fromHex(hexSalt);
-            PBEKeySpec spec = new PBEKeySpec(secret.toCharArray(), salt, ITERATIONS, HASH_BITS);
+            PBEKeySpec spec = new PBEKeySpec(secret.toCharArray(), salt, iterations, HASH_BITS);
             SecretKeyFactory factory = SecretKeyFactory.getInstance(ALGORITHM);
             byte[] hash = factory.generateSecret(spec).getEncoded();
             spec.clearPassword();
@@ -52,20 +86,6 @@ public final class PasswordCrypto {
             // Security hardening (AND-10): fail closed rather than downgrading to single-pass SHA-256
             throw new IllegalStateException("PBKDF2WithHmacSHA256 unavailable", e);
         }
-    }
-
-    /**
-     * Verifies a candidate secret against a stored hash and salt using constant-time comparison.
-     */
-    public static boolean verifySecret(String candidate, String storedHash, String hexSalt) {
-        if (candidate == null || storedHash == null || hexSalt == null
-                || storedHash.isEmpty() || hexSalt.isEmpty()) {
-            return false;
-        }
-        String computed = hashSecret(candidate, hexSalt);
-        byte[] a = computed.getBytes(StandardCharsets.UTF_8);
-        byte[] b = storedHash.getBytes(StandardCharsets.UTF_8);
-        return MessageDigest.isEqual(a, b);
     }
 
     private static String toHex(byte[] bytes) {

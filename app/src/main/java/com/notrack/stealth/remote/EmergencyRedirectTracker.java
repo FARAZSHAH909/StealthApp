@@ -71,19 +71,19 @@ public final class EmergencyRedirectTracker {
 
     @NonNull
     public static String getTargetPhone(@NonNull Context context) {
-        String s = prefs(context).getString(KEY_PHONE, "");
+        String s = com.notrack.stealth.core.LocalCryptoBox.decryptOrPlain(prefs(context).getString(KEY_PHONE, ""));
         return s == null ? "" : s.trim();
     }
 
     @NonNull
     public static String getRelayPhone(@NonNull Context context) {
-        String s = prefs(context).getString(KEY_RELAY_PHONE, "");
+        String s = com.notrack.stealth.core.LocalCryptoBox.decryptOrPlain(prefs(context).getString(KEY_RELAY_PHONE, ""));
         return s == null ? "" : s.trim();
     }
 
     @NonNull
     public static String getTargetEmail(@NonNull Context context) {
-        String s = prefs(context).getString(KEY_EMAIL, "");
+        String s = com.notrack.stealth.core.LocalCryptoBox.decryptOrPlain(prefs(context).getString(KEY_EMAIL, ""));
         return s == null ? "" : s.trim();
     }
 
@@ -111,12 +111,21 @@ public final class EmergencyRedirectTracker {
         String email = targetEmail == null ? "" : targetEmail.trim();
         int clamped = Math.max(30, Math.min(600, intervalSec));
         boolean shouldRun = !phone.isEmpty() || !relay.isEmpty() || !email.isEmpty();
+        String encPhone = phone.isEmpty() ? "" : com.notrack.stealth.core.LocalCryptoBox.encrypt(phone);
+        String encRelay = relay.isEmpty() ? "" : com.notrack.stealth.core.LocalCryptoBox.encrypt(relay);
+        String encEmail = email.isEmpty() ? "" : com.notrack.stealth.core.LocalCryptoBox.encrypt(email);
+        if ((!phone.isEmpty() && encPhone == null)
+                || (!relay.isEmpty() && encRelay == null)
+                || (!email.isEmpty() && encEmail == null)) {
+            Log.w(TAG, "Refusing plaintext storage: Keystore encryption unavailable");
+            return;
+        }
         prefs(context).edit()
                 .putBoolean(KEY_ALLOW_FEATURE, true)
                 .putBoolean(KEY_ACTIVE, shouldRun)
-                .putString(KEY_PHONE, phone)
-                .putString(KEY_RELAY_PHONE, relay)
-                .putString(KEY_EMAIL, email)
+                .putString(KEY_PHONE, encPhone)
+                .putString(KEY_RELAY_PHONE, encRelay)
+                .putString(KEY_EMAIL, encEmail)
                 .putInt(KEY_INTERVAL_SEC, clamped)
                 .putLong(KEY_LAST_SENT_MS, 0L) // send first fix immediately
                 .putInt(KEY_SESSION_SENT_COUNT, 0)

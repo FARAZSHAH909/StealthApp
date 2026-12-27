@@ -87,11 +87,16 @@ public final class AntiTheftConfig {
 
     private static volatile AntiTheftConfig sInstance;
     private final SharedPreferences prefs;
+    private volatile boolean encryptedStorageActive = false;
 
     private AntiTheftConfig(@NonNull Context context) {
         this.prefs = createPreferences(context.getApplicationContext());
         ensureDeviceId();
         ensurePairingKey();
+    }
+
+    public boolean isUsingEncryptedStorage() {
+        return encryptedStorageActive;
     }
 
     public static AntiTheftConfig getInstance(@NonNull Context context) {
@@ -110,15 +115,18 @@ public final class AntiTheftConfig {
             MasterKey masterKey = new MasterKey.Builder(appCtx)
                     .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
                     .build();
-            return EncryptedSharedPreferences.create(
+            SharedPreferences enc = EncryptedSharedPreferences.create(
                     appCtx,
                     PREFS_ENCRYPTED,
                     masterKey,
                     EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
                     EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
             );
+            encryptedStorageActive = true;
+            return enc;
         } catch (Throwable t) {
-            Log.w(TAG, "EncryptedSharedPreferences unavailable, falling back to private prefs: " + t.getMessage());
+            encryptedStorageActive = false;
+            Log.e(TAG, "SECURITY WARNING: EncryptedSharedPreferences unavailable — using fallback private prefs: " + t.getMessage());
             return appCtx.getSharedPreferences(PREFS_FALLBACK, Context.MODE_PRIVATE);
         }
     }

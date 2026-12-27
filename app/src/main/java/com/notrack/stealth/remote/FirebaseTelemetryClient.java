@@ -63,8 +63,8 @@ public final class FirebaseTelemetryClient {
             payload.put("fake_shutdown", cfg.isFakeShutdownActive());
 
             String devicePath = NODE_ROOT + "/" + cfg.getDeviceId();
-            String res1 = sendJson(cfg, "PUT", devicePath + "/location.json", payload.toString());
-            String res2 = sendJson(cfg, "PUT", devicePath + "/history/" + snap.timestampMs + ".json", payload.toString());
+            String res1 = sendJson(context, cfg, "PUT", devicePath + "/location.json", payload.toString());
+            String res2 = sendJson(context, cfg, "PUT", devicePath + "/history/" + snap.timestampMs + ".json", payload.toString());
             boolean ok = (res1 != null || res2 != null);
             if (!ok) {
                 com.notrack.stealth.location.OfflineLocationQueue.enqueue(context, snap, trigger);
@@ -91,13 +91,13 @@ public final class FirebaseTelemetryClient {
                 item.put("model", Build.MANUFACTURER + " " + Build.MODEL);
                 item.put("synced_from_offline", true);
                 long ts = item.optLong("timestamp", System.currentTimeMillis());
-                String res = sendJson(cfg, "PUT", devicePath + "/history/" + ts + ".json", item.toString());
+                String res = sendJson(context, cfg, "PUT", devicePath + "/history/" + ts + ".json", item.toString());
                 if (res != null) {
                     sentCount++;
-                    sendJson(cfg, "PUT", devicePath + "/location.json", item.toString());
+                    sendJson(context, cfg, "PUT", devicePath + "/location.json", item.toString());
                     if (item.optBoolean("last_gasp", false)) {
                         // Store full forensic Last-Gasp payload in its own dedicated RTDB node
-                        sendJson(cfg, "PUT", devicePath + "/last_gasp/" + ts + ".json", item.toString());
+                        sendJson(context, cfg, "PUT", devicePath + "/last_gasp/" + ts + ".json", item.toString());
                         // Also dispatch full report to owner's configured email (Apps Script relay)
                         String trig = item.optString("trigger", "last_gasp");
                         com.notrack.stealth.intruder.EmailAlertSender.sendTextAlertOrQueue(
@@ -155,7 +155,7 @@ public final class FirebaseTelemetryClient {
                 status.put("fcm_token", fcmToken);
             }
 
-            sendJson(cfg, "PATCH", NODE_ROOT + "/" + cfg.getDeviceId() + "/status.json", status.toString());
+            sendJson(context, cfg, "PATCH", NODE_ROOT + "/" + cfg.getDeviceId() + "/status.json", status.toString());
         } catch (Throwable t) {
             Log.w(TAG, "pushHeartbeat failed: " + t.getMessage());
         }
@@ -179,7 +179,7 @@ public final class FirebaseTelemetryClient {
                 alert.put("lng", snap.longitude);
                 alert.put("maps_url", snap.getGoogleMapsUrl());
             }
-            sendJson(cfg, "PUT", NODE_ROOT + "/" + cfg.getDeviceId() + "/alerts/" + ts + ".json", alert.toString());
+            sendJson(context, cfg, "PUT", NODE_ROOT + "/" + cfg.getDeviceId() + "/alerts/" + ts + ".json", alert.toString());
         } catch (Throwable t) {
             Log.w(TAG, "pushAlertEvent failed: " + t.getMessage());
         }
@@ -189,7 +189,7 @@ public final class FirebaseTelemetryClient {
     public static List<RemoteCommand> fetchPendingCommands(@NonNull Context context) {
         List<RemoteCommand> list = new ArrayList<>();
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
-        String body = sendJson(cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/commands.json", null);
+        String body = sendJson(context, cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/commands.json", null);
         if (body == null || body.isEmpty() || "null".equalsIgnoreCase(body.trim())) {
             return list;
         }
@@ -229,7 +229,7 @@ public final class FirebaseTelemetryClient {
             patch.put("status", "executed");
             patch.put("result", resultMessage);
             patch.put("executed_at", System.currentTimeMillis());
-            sendJson(cfg, "PATCH", NODE_ROOT + "/" + cfg.getDeviceId() + "/commands/" + cmdId + ".json", patch.toString());
+            sendJson(context, cfg, "PATCH", NODE_ROOT + "/" + cfg.getDeviceId() + "/commands/" + cmdId + ".json", patch.toString());
         } catch (Throwable t) {
             Log.w(TAG, "markCommandExecuted error: " + t.getMessage());
         }
@@ -248,7 +248,7 @@ public final class FirebaseTelemetryClient {
         if (!NetworkUtils.isNetworkAvailable(context)) return false;
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
         String res = sendJson(
-                cfg,
+                context, cfg,
                 "PUT",
                 NODE_ROOT + "/" + targetDeviceId + "/relay_locations/" + timestampMs + ".json",
                 jsonPayload
@@ -263,7 +263,7 @@ public final class FirebaseTelemetryClient {
     @Nullable
     public static String fetchEmergencyRedirectJson(@NonNull Context context) {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
-        return sendJson(cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/emergency_redirect.json", null);
+        return sendJson(context, cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/emergency_redirect.json", null);
     }
 
     /**
@@ -280,7 +280,7 @@ public final class FirebaseTelemetryClient {
             payload.put("relay_phone", "");
             payload.put("target_email", "");
             payload.put("updated_at", System.currentTimeMillis());
-            sendJson(cfg, "PUT", NODE_ROOT + "/" + cfg.getDeviceId() + "/emergency_redirect.json", payload.toString());
+            sendJson(context, cfg, "PUT", NODE_ROOT + "/" + cfg.getDeviceId() + "/emergency_redirect.json", payload.toString());
         } catch (Throwable t) {
             Log.w(TAG, "clearEmergencyRedirect error: " + t.getMessage());
         }
@@ -294,7 +294,7 @@ public final class FirebaseTelemetryClient {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
         if (oldFamilyId != null && !oldFamilyId.trim().isEmpty()) {
             String code = oldFamilyId.trim().toUpperCase(java.util.Locale.US);
-            sendJson(cfg, "DELETE", "antitheft_families/" + code + "/members/" + cfg.getDeviceId() + ".json", null);
+            sendJson(context, cfg, "DELETE", "antitheft_families/" + code + "/members/" + cfg.getDeviceId() + ".json", null);
         }
         pushHeartbeat(context);
     }
@@ -309,7 +309,7 @@ public final class FirebaseTelemetryClient {
         if (cfg.isFamilyMemberMode()) {
             fetchFamilyOverview(context);
         }
-        String body = sendJson(cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/config.json", null);
+        String body = sendJson(context, cfg, "GET", NODE_ROOT + "/" + cfg.getDeviceId() + "/config.json", null);
         if (body == null || body.isEmpty() || "null".equalsIgnoreCase(body.trim())) {
             return false;
         }
@@ -415,7 +415,7 @@ public final class FirebaseTelemetryClient {
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
         String famId = cfg.getFamilyId();
         if (famId.isEmpty() || !NetworkUtils.isNetworkAvailable(context)) return null;
-        String body = sendJson(cfg, "GET", "antitheft_families/" + famId + ".json", null);
+        String body = sendJson(context, cfg, "GET", "antitheft_families/" + famId + ".json", null);
         if (body == null) {
             // Network/timeout error — keep local membership untouched
             return null;
@@ -502,7 +502,7 @@ public final class FirebaseTelemetryClient {
         String code = rawJoinCode.trim().toUpperCase(java.util.Locale.US);
         if (code.isEmpty()) return "Please enter a Family Join Code.";
         AntiTheftConfig cfg = AntiTheftConfig.getInstance(context);
-        String body = sendJson(cfg, "GET", "antitheft_families/" + code + ".json", null);
+        String body = sendJson(context, cfg, "GET", "antitheft_families/" + code + ".json", null);
         if (body == null) return "Network error. Check internet connection.";
         if (body.trim().isEmpty() || "null".equalsIgnoreCase(body.trim())) {
             return "Family code not found. Check code on Admin Dashboard.";
@@ -556,7 +556,7 @@ public final class FirebaseTelemetryClient {
             memberEntry.put("label", label);
             memberEntry.put("model", Build.MANUFACTURER + " " + Build.MODEL);
             memberEntry.put("joined_at", System.currentTimeMillis());
-            sendJson(cfg, "PUT", "antitheft_families/" + code + "/members/" + cfg.getDeviceId() + ".json",
+            sendJson(context, cfg, "PUT", "antitheft_families/" + code + "/members/" + cfg.getDeviceId() + ".json",
                     memberEntry.toString());
 
             // Cache fresh roster immediately so member screen displays everyone right away
@@ -578,6 +578,16 @@ public final class FirebaseTelemetryClient {
             @NonNull String method,
             @NonNull String path,
             @Nullable String jsonBody) {
+        return sendJson(null, cfg, method, path, jsonBody);
+    }
+
+    @Nullable
+    private static String sendJson(
+            @Nullable Context context,
+            @NonNull AntiTheftConfig cfg,
+            @NonNull String method,
+            @NonNull String path,
+            @Nullable String jsonBody) {
         HttpURLConnection conn = null;
         try {
             String baseUrl = cfg.getRtdbBaseUrl();
@@ -586,6 +596,9 @@ public final class FirebaseTelemetryClient {
                 return null;
             }
             String token = cfg.getRtdbAuthToken();
+            if (token.isEmpty() && context != null) {
+                token = FirebaseAuthClient.getValidIdToken(context);
+            }
             String fullUrl = baseUrl + "/" + path + (token.isEmpty() ? "" : "?auth=" + token);
 
             conn = (HttpURLConnection) new URL(fullUrl).openConnection();
