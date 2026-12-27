@@ -579,7 +579,7 @@ public class AntiTheftMonitorService extends Service {
             filter.addAction(NotificationManager.ACTION_APP_BLOCK_STATE_CHANGED);
             filter.addAction(NotificationManager.ACTION_NOTIFICATION_CHANNEL_BLOCK_STATE_CHANGED);
         }
-        registerReceiver(dynamicReceiver, filter);
+        ContextCompat.registerReceiver(this, dynamicReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
         try {
             locationModeObserver = new android.database.ContentObserver(mainHandler) {
                 @Override

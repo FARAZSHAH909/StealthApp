@@ -158,6 +158,24 @@ public final class EmailAlertSender {
 
         if (!NetworkUtils.isNetworkAvailable(context) || !dispatchBestChannel(cfg, subject, body, attachments)) {
             queueToDisk(context, subject, body, attachments);
+        } else {
+            cleanupEvidenceFiles(context, attachments);
+        }
+    }
+
+    private static void cleanupEvidenceFiles(@NonNull Context context, @NonNull List<File> files) {
+        try {
+            File evidenceDir = new File(context.getFilesDir(), "intruder_evidence").getCanonicalFile();
+            for (File f : files) {
+                if (f == null || !f.exists()) continue;
+                File canonical = f.getCanonicalFile();
+                if (canonical.getPath().startsWith(evidenceDir.getPath())) {
+                    if (canonical.delete()) {
+                        Log.i(TAG, "Removed delivered evidence file: " + canonical.getName());
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -191,6 +209,7 @@ public final class EmailAlertSender {
                 }
                 if (dispatchBestChannel(cfg, subject, body, attachFiles)) {
                     qFile.delete();
+                    cleanupEvidenceFiles(context, attachFiles);
                     cfg.appendActivityLog("Queued alert delivered: " + subject);
                     Log.i(TAG, "Flushed queued email alert: " + subject);
                 }

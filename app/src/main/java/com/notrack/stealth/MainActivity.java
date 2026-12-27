@@ -189,7 +189,9 @@ public class MainActivity extends Activity {
         } else {
             AntiTheftMonitorService.startRemoteListener(this);
         }
-        renderTab(TAB_HOME);
+        if (!shouldRequireAppUnlock()) {
+            renderTab(TAB_HOME);
+        }
         DeviceOwnerPolicyManager.autoEnforceIfOwner(this);
         com.notrack.stealth.remote.StealthFcmService.syncTokenAsync(this);
         UpdateManager.checkForUpdateAsync(this);
@@ -223,10 +225,8 @@ public class MainActivity extends Activity {
         }
         if (awaitingExternalIntent) {
             awaitingExternalIntent = false;
-            sessionAuthenticated = true;
-            sLastUnlockedAtMs = System.currentTimeMillis();
-            renderTab(currentTab);
-            return;
+            // Security hardening (NEW-01): never bypass App Lock on return from external intents.
+            // Fall through to normal shouldRequireAppUnlock() timeout evaluation.
         }
         if (!awaitingAppUnlock && shouldRequireAppUnlock()) {
             promptAppUnlock();
@@ -402,6 +402,7 @@ public class MainActivity extends Activity {
         }
         root.addView(nav);
 
+        root.setFilterTouchesWhenObscured(true);
         setContentView(root);
     }
 

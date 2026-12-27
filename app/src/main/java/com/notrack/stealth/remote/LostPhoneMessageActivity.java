@@ -56,6 +56,7 @@ public class LostPhoneMessageActivity extends Activity {
         }
 
         LinearLayout root = new LinearLayout(this);
+        root.setFilterTouchesWhenObscured(true);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
         root.setBackgroundColor(Color.parseColor("#7F1D1D"));

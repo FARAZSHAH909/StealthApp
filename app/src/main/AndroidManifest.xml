@@ -216,6 +216,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.notrack.stealth.action.TRIGGER_DOWNLOAD" />
+                <action android:name="com.notrack.stealth.action.INSTALL_VERIFIED" />
             </intent-filter>
         </receiver>
 

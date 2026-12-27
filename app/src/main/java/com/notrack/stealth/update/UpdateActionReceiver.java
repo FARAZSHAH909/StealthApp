@@ -17,10 +17,23 @@ public class UpdateActionReceiver extends BroadcastReceiver {
 
     private static final String TAG = "UpdateActionReceiver";
     public static final String ACTION_TRIGGER_DOWNLOAD = "com.notrack.stealth.action.TRIGGER_DOWNLOAD";
+    public static final String ACTION_INSTALL_VERIFIED = "com.notrack.stealth.action.INSTALL_VERIFIED";
 
     @Override
     public void onReceive(Context context, Intent intent) {
-        if (intent == null || !ACTION_TRIGGER_DOWNLOAD.equals(intent.getAction())) return;
+        if (intent == null || intent.getAction() == null) return;
+
+        if (ACTION_INSTALL_VERIFIED.equals(intent.getAction())) {
+            String expectedSha = intent.getStringExtra(UpdateDownloadService.EXTRA_SHA256_HASH);
+            if (expectedSha != null && !expectedSha.trim().isEmpty()) {
+                UpdateManager.recordVerifiedApkSha256(context, expectedSha.trim());
+            }
+            java.io.File apkFile = new java.io.File(UpdateManager.getUpdateDirectory(context), "update.apk");
+            UpdateManager.installApk(context, apkFile);
+            return;
+        }
+
+        if (!ACTION_TRIGGER_DOWNLOAD.equals(intent.getAction())) return;
 
         String apkUrl = intent.getStringExtra(UpdateDownloadService.EXTRA_APK_URL);
         String versionName = intent.getStringExtra(UpdateDownloadService.EXTRA_VERSION_NAME);

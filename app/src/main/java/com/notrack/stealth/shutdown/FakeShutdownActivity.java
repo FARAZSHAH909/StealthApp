@@ -196,6 +196,7 @@ public class FakeShutdownActivity extends Activity {
 
     private void buildUi() {
         rootLayout = new FrameLayout(this);
+        rootLayout.setFilterTouchesWhenObscured(true);
         rootLayout.setBackgroundColor(Color.BLACK);
 
         // 1. Authentic Minimal Powering-Off Pane (pure OLED black, subtle thin white spinner)

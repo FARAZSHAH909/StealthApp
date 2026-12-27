@@ -81,7 +81,11 @@ public final class ConnectivityDropTrap {
                 }
             }
         };
-        appContext.registerReceiver(airplaneReceiver, new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED));
+        androidx.core.content.ContextCompat.registerReceiver(
+                appContext,
+                airplaneReceiver,
+                new IntentFilter(Intent.ACTION_AIRPLANE_MODE_CHANGED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
     }
 
     public synchronized void stop() {

@@ -632,13 +632,8 @@ public class UpdateManager {
     }
 
     public static File getUpdateDirectory(Context context) {
-        File dir = null;
-        try {
-            dir = context.getExternalFilesDir("updates");
-        } catch (Exception ignored) {}
-        if (dir == null) {
-            dir = new File(context.getFilesDir(), "updates");
-        }
+        // Security hardening (NEW-02): keep OTA APKs and patches strictly in internal private storage
+        File dir = new File(context.getFilesDir(), "updates");
         if (!dir.exists()) {
             dir.mkdirs();
         }
@@ -798,9 +793,12 @@ public class UpdateManager {
             }
 
             if (alreadyDownloaded) {
-                // If already downloaded, 1-tap launches native package installer directly
-                Intent installIntent = getInstallIntent(context, apkFile);
-                pi = PendingIntent.getActivity(context, 9002, installIntent, piFlags);
+                // Route through UpdateActionReceiver so packageName & SHA-256 are re-verified at tap time (NEW-05)
+                Intent installAction = new Intent(context, UpdateActionReceiver.class);
+                installAction.setAction(UpdateActionReceiver.ACTION_INSTALL_VERIFIED);
+                installAction.putExtra(UpdateDownloadService.EXTRA_VERSION_CODE, info.serverVersionCode);
+                installAction.putExtra(UpdateDownloadService.EXTRA_SHA256_HASH, info.sha256);
+                pi = PendingIntent.getBroadcast(context, 9002, installAction, piFlags);
             } else {
                 // 1-tap broadcast starts high-speed foreground download service
                 Intent actionIntent = new Intent(context, UpdateActionReceiver.class);
@@ -941,8 +939,11 @@ public class UpdateManager {
             }
 
             if (alreadyDownloaded) {
-                Intent installIntent = getInstallIntent(context, apkFile);
-                pi = PendingIntent.getActivity(context, 9005, installIntent, piFlags);
+                Intent installAction = new Intent(context, UpdateActionReceiver.class);
+                installAction.setAction(UpdateActionReceiver.ACTION_INSTALL_VERIFIED);
+                installAction.putExtra(UpdateDownloadService.EXTRA_VERSION_CODE, info.serverVersionCode);
+                installAction.putExtra(UpdateDownloadService.EXTRA_SHA256_HASH, info.sha256);
+                pi = PendingIntent.getBroadcast(context, 9005, installAction, piFlags);
             } else {
                 Intent actionIntent = new Intent(context, UpdateActionReceiver.class);
                 actionIntent.setAction(UpdateActionReceiver.ACTION_TRIGGER_DOWNLOAD);

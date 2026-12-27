@@ -61,7 +61,11 @@ public final class SnatchAndChargerGuard implements SensorEventListener {
                 triggerAlarm("Charger unplugged unexpectedly");
             }
         };
-        appContext.registerReceiver(powerReceiver, new IntentFilter(Intent.ACTION_POWER_DISCONNECTED));
+        androidx.core.content.ContextCompat.registerReceiver(
+                appContext,
+                powerReceiver,
+                new IntentFilter(Intent.ACTION_POWER_DISCONNECTED),
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED);
         Log.i(TAG, "Snatch & Charger guard started");
     }
 
